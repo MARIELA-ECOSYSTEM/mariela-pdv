@@ -1,10 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Loader2, TriangleAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Loader2 } from "lucide-react";
 import { MarielaMarca } from "@/components/pdv/MarielaMarca";
+import { LoginFormulario } from "@/components/pdv/login/LoginFormulario";
 import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
 
 export const Route = createFileRoute("/login")({
@@ -28,8 +26,6 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const { status, erro, entrar } = usePdvAuth();
   const navigate = useNavigate();
-  const [login, setLogin] = useState("");
-  const [senha, setSenha] = useState("");
 
   useEffect(() => {
     if (status === "autenticado") void navigate({ to: "/" });
@@ -37,10 +33,9 @@ function LoginPage() {
 
   const carregando = status === "autenticando";
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (carregando) return;
-    const ok = await entrar(login, senha);
+  /** Mesmo fluxo de antes: autentica e, se der certo, vai para o PDV. */
+  async function entrarComDados(codigo: string, senha: string) {
+    const ok = await entrar(codigo, senha);
     if (ok) void navigate({ to: "/" });
   }
 
@@ -72,53 +67,14 @@ function LoginPage() {
             Entre com seus dados para abrir a operação de venda.
           </p>
 
-          <form onSubmit={onSubmit} className="mt-8 space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="login">Código da vendedora</Label>
-              <Input
-                id="login"
-                autoFocus
-                autoComplete="username"
-                value={login}
-                onChange={(e) => setLogin(e.target.value)}
-                placeholder="VEN-0001"
-                className="h-12"
-                disabled={carregando}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="senha">Senha</Label>
-              <Input
-                id="senha"
-                type="password"
-                autoComplete="current-password"
-                value={senha}
-                onChange={(e) => setSenha(e.target.value)}
-                placeholder="••••••••"
-                className="h-12"
-                disabled={carregando}
-              />
-            </div>
-
-            {/* `erro` só existe após falha de login (status "erro") ou sessão
-                expirada (status "deslogado") e é limpo ao entrar/sair — por isso
-                é exibido nos dois casos. */}
-            {erro && (status === "erro" || status === "deslogado") && (
-              <p
-                role="alert"
-                className="flex items-start gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
-              >
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                {erro}
-              </p>
-            )}
-
-            <Button type="submit" className="h-12 w-full text-base" disabled={carregando}>
-              {carregando ? <Loader2 className="size-4 animate-spin" /> : null}
-              {carregando ? "Entrando…" : "ENTRAR"}
-            </Button>
-          </form>
+          <LoginFormulario
+            carregando={carregando}
+            // `erro` só existe após falha de login (status "erro") ou sessão
+            // expirada (status "deslogado") e é limpo ao entrar/sair — por isso
+            // é exibido nos dois casos.
+            erro={erro && (status === "erro" || status === "deslogado") ? erro : null}
+            onEntrar={entrarComDados}
+          />
 
           {status === "carregando" && (
             <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
