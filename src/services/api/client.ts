@@ -15,7 +15,12 @@
  * diretamente o conteúdo de `data`, nunca o envelope HTTP. Não desembrulhar
  * `.data` de novo em nenhum outro lugar.
  */
-import { PDV_API_PREFIX, PDV_REQUEST_TIMEOUT_MS, assertApiConfigurada } from "@/config/pdv.config";
+import {
+  PDV_API_PREFIX,
+  PDV_REFRESH_TIMEOUT_MS,
+  PDV_REQUEST_TIMEOUT_MS,
+  assertApiConfigurada,
+} from "@/config/pdv.config";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
 import type { PdvApiError } from "@/types/api";
 
@@ -90,35 +95,75 @@ function encerrarSessao() {
   ouvintesSessaoExpirada.forEach((h) => h());
 }
 
+/**
+ * F.7 (D-01) — o access token expirou e a sessão NÃO pôde ser confirmada por
+ * falha de conexão (rede, timeout ou servidor indisponível no refresh). A
+ * sessão local é MANTIDA: nada de logout, carrinho e venda continuam na tela.
+ * O status é 401 porque a requisição original foi recusada pela autenticação
+ * — ou seja, NADA foi processado (para uma venda: nenhuma venda criada).
+ */
+export const CODIGO_SESSAO_NAO_RENOVADA = "SESSAO_NAO_RENOVADA";
+export const MENSAGEM_SESSAO_NAO_RENOVADA =
+  "Não foi possível falar com o servidor para confirmar sua sessão. Verifique a conexão e tente novamente.";
+
+/**
+ * Falha de CONEXÃO (não de autenticação nem de regra): sem resposta (rede/
+ * timeout), servidor indisponível (5xx) ou sessão não confirmada por falha
+ * de conexão no refresh. Nesses casos a sessão local não deve ser descartada.
+ */
+export function ehFalhaDeConexao(error: unknown): boolean {
+  if (!(error instanceof PdvHttpError)) return false;
+  if (error.code === CODIGO_SESSAO_NAO_RENOVADA) return true;
+  return error.status === undefined || error.status >= 500;
+}
+
+/**
+ * Resultado do refresh:
+ *  - `renovada`: novo access token gravado;
+ *  - `rejeitada`: o backend RECUSOU a sessão (401/403) ou não há refresh
+ *    token local → a sessão acabou de verdade (logout);
+ *  - `indisponivel`: rede, timeout, 5xx ou resposta ilegível → a sessão NÃO
+ *    é descartada; a chamada original falha com erro de conexão.
+ */
+type ResultadoRefresh = "renovada" | "rejeitada" | "indisponivel";
+
 /** Single-flight: um único refresh por vez, compartilhado entre chamadas concorrentes. */
-let refreshEmAndamento: Promise<boolean> | null = null;
+let refreshEmAndamento: Promise<ResultadoRefresh> | null = null;
 
 export function _resetRefreshState() {
   refreshEmAndamento = null;
 }
 
-async function renovarSessao(): Promise<boolean> {
+async function renovarSessao(): Promise<ResultadoRefresh> {
   if (refreshEmAndamento) return refreshEmAndamento;
-  refreshEmAndamento = (async () => {
+  refreshEmAndamento = (async (): Promise<ResultadoRefresh> => {
     const refresh = PdvTokenStorage.getRefreshToken();
-    if (!refresh) return false;
+    if (!refresh) return "rejeitada";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PDV_REFRESH_TIMEOUT_MS);
     try {
       const res = await fetch(`${assertApiConfigurada()}${PDV_API_PREFIX}/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken: refresh }),
+        signal: controller.signal,
       });
-      if (!res.ok) return false;
+      // Backend: refresh inválido/expirado/reutilizado → 401 (ApiException.refreshToken*).
+      if (res.status === 401 || res.status === 403) return "rejeitada";
+      if (!res.ok) return "indisponivel";
       // Resposta real: { data: { accessToken, refreshToken, expiresIn, vendedor } }.
       const corpo = (await res.json()) as {
         data?: { accessToken?: string; refreshToken?: string };
       };
       const dados = corpo.data;
-      if (!dados?.accessToken) return false;
+      if (!dados?.accessToken) return "indisponivel";
       PdvTokenStorage.setTokens(dados.accessToken, dados.refreshToken);
-      return true;
+      return "renovada";
     } catch {
-      return false;
+      // Rede, timeout (abort) ou corpo ilegível: não é recusa da sessão.
+      return "indisponivel";
+    } finally {
+      clearTimeout(timer);
     }
   })();
   try {
@@ -150,11 +195,16 @@ export async function pdvRequest<T>(path: string, options: PdvRequestOptions = {
     });
 
     if (res.status === 401 && !_retried) {
-      const renovou = await renovarSessao();
-      if (renovou) {
+      const resultado = await renovarSessao();
+      if (resultado === "renovada") {
         // Retry único, reaproveitando a MESMA idempotencyKey da tentativa.
         return pdvRequest<T>(path, { ...options, _retried: true });
       }
+      if (resultado === "indisponivel") {
+        // Falha transitória: mantém a sessão (sem logout) — ver CODIGO_SESSAO_NAO_RENOVADA.
+        throw new PdvHttpError(MENSAGEM_SESSAO_NAO_RENOVADA, 401, CODIGO_SESSAO_NAO_RENOVADA);
+      }
+      // Recusada pelo backend: a sessão acabou de verdade.
       encerrarSessao();
     }
 

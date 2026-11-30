@@ -25,6 +25,7 @@ export function PdvHeader({
   onAlterarCliente,
   onRemoverCliente,
   onSair,
+  sairBloqueado = false,
 }: {
   vendedorNome: string;
   cliente: PdvCliente | null;
@@ -32,6 +33,11 @@ export function PdvHeader({
   onAlterarCliente: () => void;
   onRemoverCliente: () => void;
   onSair: () => void;
+  /**
+   * F.7 (V-01): venda pendente — o clique em "Sair" continua chegando a
+   * `onSair`, que mostra o motivo e NÃO encerra a sessão.
+   */
+  sairBloqueado?: boolean;
 }) {
   const { tema, alternarTema } = usePdvTema();
 
@@ -100,7 +106,14 @@ export function PdvHeader({
           {tema === "escuro" ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
 
-        <Button variant="ghost" size="sm" onClick={onSair} className="text-muted-foreground">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onSair}
+          aria-disabled={sairBloqueado || undefined}
+          title={sairBloqueado ? "Há uma venda pendente: resolva-a antes de sair." : undefined}
+          className={sairBloqueado ? "text-muted-foreground opacity-50" : "text-muted-foreground"}
+        >
           <LogOut className="size-4" />
           Sair
         </Button>

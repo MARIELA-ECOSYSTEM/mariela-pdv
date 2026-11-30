@@ -43,7 +43,10 @@ export type FalhaVenda = "erro" | "desconhecida" | "conflito";
  *    não tem código específico, só o texto — ver `client.ts`);
  *  - outro 409 (ex.: concorrência de escrita esgotada) → `desconhecida`, por
  *    cautela;
- *  - demais 4xx → `erro`: o backend respondeu recusando, nada foi criado;
+ *  - demais 4xx → `erro`: o backend respondeu recusando, nada foi criado —
+ *    inclusive 401 `SESSAO_NAO_RENOVADA` (F.7: a sessão não pôde ser
+ *    confirmada por falha de conexão; a venda foi barrada pela autenticação,
+ *    a chave é mantida e uma pendência anterior continua valendo);
  *  - erro que não veio da camada HTTP (ex.: configuração ausente antes do
  *    envio) → `erro`.
  */

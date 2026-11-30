@@ -38,6 +38,7 @@ import { PDV_CATALOGO_POR_PAGINA } from "@/config/pdv.config";
 import { gerarUuid } from "@/lib/uuid";
 import { pdvDataSource } from "@/services/pdv-data-source";
 import { criarControleVenda, type ControleVenda } from "@/features/venda/controle-venda";
+import { motivoBloqueioSaida, protegerFechamentoDaJanela } from "@/features/venda/protecao-saida";
 import { consultarEstadoCaixa } from "@/features/caixa/estado-caixa";
 import { destinoDoFocoAoFecharProduto } from "@/features/produto/foco-produto";
 
@@ -382,6 +383,29 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
     void abrirConferencia();
   }
 
+  // ---- Saída protegida (F.7, V-01) ----
+  // Com envio em andamento, resultado desconhecido ou conflito, "Sair" é
+  // recusado com o motivo, e fechar/recarregar a janela pede confirmação —
+  // sair descartaria a chave de idempotência e a pendência desta venda.
+  const motivoSaida = motivoBloqueioSaida(tentativa);
+  const [avisoSaidaAberto, setAvisoSaidaAberto] = useState(false);
+  useEffect(() => {
+    if (!motivoSaida) setAvisoSaidaAberto(false);
+  }, [motivoSaida]);
+  const saidaProtegida = !!motivoSaida;
+  useEffect(() => {
+    if (!saidaProtegida || typeof window === "undefined") return;
+    return protegerFechamentoDaJanela(window);
+  }, [saidaProtegida]);
+
+  function tentarSair() {
+    if (motivoSaida) {
+      setAvisoSaidaAberto(true);
+      return;
+    }
+    onSair();
+  }
+
   function novaVenda() {
     // Só renova a chave quando a venda anterior foi resolvida (concluída).
     if (!controleVenda.iniciarNovaVenda()) return;
@@ -428,8 +452,26 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
         caixa={caixa}
         onAlterarCliente={() => setClienteAberto(true)}
         onRemoverCliente={() => setCliente(null)}
-        onSair={onSair}
+        onSair={tentarSair}
+        sairBloqueado={saidaProtegida}
       />
+      {avisoSaidaAberto && motivoSaida && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive lg:px-6"
+        >
+          <p>
+            <span className="font-semibold">Não é possível sair agora.</span> {motivoSaida}
+          </p>
+          <button
+            type="button"
+            className="shrink-0 text-xs font-medium underline underline-offset-2"
+            onClick={() => setAvisoSaidaAberto(false)}
+          >
+            Entendi
+          </button>
+        </div>
+      )}
       <CaixaAviso
         estado={caixa}
         verificando={verificandoCaixa}

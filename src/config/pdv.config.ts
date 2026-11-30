@@ -66,8 +66,92 @@ export function validarConfiguracaoProducao(): void {
   }
 }
 
+/**
+ * F.7 (E-01) — VITE_PDV_PERMITIR_API_REMOTA=sim libera, conscientemente, um
+ * backend NÃO local durante o desenvolvimento local. Sem ela, o PDV servido
+ * em localhost só aceita falar com um backend local (ver
+ * `validarConfiguracaoDesenvolvimento`).
+ */
+const rawPermitirApiRemota =
+  (import.meta.env["VITE_PDV_PERMITIR_API_REMOTA"] as string | undefined)?.trim() ?? "";
+
+export const PDV_PERMITIR_API_REMOTA = rawPermitirApiRemota.toLowerCase() === "sim";
+
+/** Host de loopback: localhost (e subdomínios, ex.: tauri.localhost), 127.x.x.x ou ::1. */
+export function ehHostLocal(hostname: string): boolean {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "::1" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+/**
+ * F.7 (E-01) — problemas de uma configuração de DESENVOLVIMENTO: o PDV
+ * servido localmente (página em localhost/127.0.0.1) operando com a API real
+ * de um servidor NÃO local — por exemplo, um `.env.local` antigo apontando
+ * para produção. Fora do desenvolvimento local (página em outro host, ex.:
+ * editor online) ou em mock, nada é verificado.
+ */
+export function problemasConfiguracaoDesenvolvimento(config: {
+  fonte: PdvDataSourceKind;
+  apiUrl: string;
+  hostDaPagina: string;
+  permitirApiRemota: boolean;
+}): string[] {
+  if (config.fonte !== "api" || config.permitirApiRemota || !ehHostLocal(config.hostDaPagina)) {
+    return [];
+  }
+  // Sem URL, `assertApiConfigurada` já falha de forma explícita no primeiro uso.
+  if (!config.apiUrl) return [];
+  let hostApi: string;
+  try {
+    hostApi = new URL(config.apiUrl).hostname;
+  } catch {
+    return [`VITE_API_URL não é uma URL válida (valor atual: "${config.apiUrl}").`];
+  }
+  if (ehHostLocal(hostApi)) return [];
+  return [
+    `VITE_API_URL aponta para um servidor não local ("${hostApi}"). Em desenvolvimento local o PDV só fala com um backend local (localhost/127.0.0.1). ` +
+      `Ajuste .env.development.local — ou, se for realmente intencional, defina VITE_PDV_PERMITIR_API_REMOTA=sim.`,
+  ];
+}
+
+/**
+ * Validação de DESENVOLVIMENTO — chamada uma única vez na inicialização, junto
+ * de `validarConfiguracaoProducao`. Só age no navegador, em
+ * `import.meta.env.DEV`. Lança um erro explícito em vez de deixar o PDV local
+ * operar silenciosamente contra um backend remoto (ex.: produção).
+ */
+export function validarConfiguracaoDesenvolvimento(): void {
+  if (!import.meta.env.DEV || typeof window === "undefined") return;
+  const problemas = problemasConfiguracaoDesenvolvimento({
+    fonte: PDV_DATA_SOURCE,
+    apiUrl: PDV_API_BASE_URL,
+    hostDaPagina: window.location.hostname,
+    permitirApiRemota: PDV_PERMITIR_API_REMOTA,
+  });
+  if (problemas.length > 0) {
+    throw new Error(
+      `MARIELA PDV: configuração de desenvolvimento insegura — o PDV local não pode operar contra um servidor remoto por engano.\n` +
+        problemas.map((p) => `  - ${p}`).join("\n"),
+    );
+  }
+}
+
 /** Timeout de rede das chamadas HTTP do PDV. */
 export const PDV_REQUEST_TIMEOUT_MS = 15000;
+
+/**
+ * F.7 (D-01) — timeout do POST /pdv/auth/refresh. Estourar o tempo NÃO
+ * encerra a sessão: é tratado como falha de conexão (ver `client.ts`).
+ */
+export const PDV_REFRESH_TIMEOUT_MS = 15000;
 
 /**
  * Timeout do POST /pdv/vendas — maior que o padrão: a criação roda numa

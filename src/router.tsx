@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
-import { validarConfiguracaoProducao } from "@/config/pdv.config";
+import { validarConfiguracaoDesenvolvimento, validarConfiguracaoProducao } from "@/config/pdv.config";
 import { routeTree } from "./routeTree.gen";
 
 export const getRouter = () => {
@@ -9,6 +9,9 @@ export const getRouter = () => {
   // VITE_API_URL) — nunca cai em mock silenciosamente. Sem efeito em
   // desenvolvimento (import.meta.env.PROD é false).
   validarConfiguracaoProducao();
+  // F.7 (E-01): em desenvolvimento local, falha explícita se a API real
+  // apontar para um servidor não local (ex.: .env.local antigo com produção).
+  validarConfiguracaoDesenvolvimento();
 
   const queryClient = new QueryClient();
 

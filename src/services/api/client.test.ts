@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
-import { PdvApiClient, PdvHttpError, _resetRefreshState, onSessaoExpirada } from "./client";
+import { PDV_REFRESH_TIMEOUT_MS } from "@/config/pdv.config";
+import {
+  CODIGO_SESSAO_NAO_RENOVADA,
+  MENSAGEM_SESSAO_NAO_RENOVADA,
+  PdvApiClient,
+  PdvHttpError,
+  _resetRefreshState,
+  ehFalhaDeConexao,
+  onSessaoExpirada,
+} from "./client";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -167,6 +176,131 @@ describe("PdvApiClient", () => {
     expect(PdvTokenStorage.getAccessToken()).toBeNull();
     expect(PdvTokenStorage.getRefreshToken()).toBeNull();
     cancelar();
+  });
+
+  describe("F.7 (D-01): refresh com timeout e sem logout indevido", () => {
+    /** 401 na chamada original; o refresh se comporta como `refresh` define. */
+    function backend(refresh: (init?: RequestInit) => Promise<Response>) {
+      return vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/auth/refresh") ? refresh(init) : Promise.resolve(jsonResponse({}, 401)),
+      );
+    }
+
+    function esperarSemLogout(aviso: ReturnType<typeof vi.fn>) {
+      expect(aviso).not.toHaveBeenCalled();
+      expect(PdvTokenStorage.getAccessToken()).toBe("access-antigo");
+      expect(PdvTokenStorage.getRefreshToken()).toBe("refresh-valido");
+    }
+
+    it("refresh rejeitado com 403: encerra a sessão", async () => {
+      vi.stubGlobal("fetch", backend(async () => jsonResponse({}, 403)));
+      const aviso = vi.fn();
+      const cancelar = onSessaoExpirada(aviso);
+
+      await expect(PdvApiClient.get("/api/v1/pdv/auth/me")).rejects.toMatchObject({ status: 401 });
+
+      expect(aviso).toHaveBeenCalledTimes(1);
+      expect(PdvTokenStorage.getAccessToken()).toBeNull();
+      cancelar();
+    });
+
+    it("falha de rede no refresh: NÃO encerra a sessão e devolve erro de conexão", async () => {
+      vi.stubGlobal(
+        "fetch",
+        backend(async () => {
+          throw new TypeError("Failed to fetch");
+        }),
+      );
+      const aviso = vi.fn();
+      const cancelar = onSessaoExpirada(aviso);
+
+      await expect(PdvApiClient.get("/api/v1/pdv/produtos")).rejects.toMatchObject({
+        status: 401,
+        code: CODIGO_SESSAO_NAO_RENOVADA,
+        message: MENSAGEM_SESSAO_NAO_RENOVADA,
+      });
+
+      esperarSemLogout(aviso);
+      cancelar();
+    });
+
+    it("servidor indisponível (5xx) no refresh: NÃO encerra a sessão", async () => {
+      vi.stubGlobal("fetch", backend(async () => jsonResponse({}, 503)));
+      const aviso = vi.fn();
+      const cancelar = onSessaoExpirada(aviso);
+
+      await expect(PdvApiClient.get("/api/v1/pdv/produtos")).rejects.toMatchObject({
+        code: CODIGO_SESSAO_NAO_RENOVADA,
+      });
+
+      esperarSemLogout(aviso);
+      cancelar();
+    });
+
+    it("refresh que não responde: estoura o timeout, NÃO encerra a sessão", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const fetchMock = backend(
+          (init) =>
+            new Promise((_, rejeitar) =>
+              init?.signal?.addEventListener("abort", () =>
+                rejeitar(new DOMException("Aborted", "AbortError")),
+              ),
+            ),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        const aviso = vi.fn();
+        const cancelar = onSessaoExpirada(aviso);
+
+        const chamada = PdvApiClient.get("/api/v1/pdv/produtos");
+        const verificacao = expect(chamada).rejects.toMatchObject({
+          code: CODIGO_SESSAO_NAO_RENOVADA,
+        });
+        await vi.advanceTimersByTimeAsync(PDV_REFRESH_TIMEOUT_MS);
+        await verificacao;
+
+        const refresh = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/auth/refresh"));
+        expect(refresh?.[1]?.signal).toBeInstanceOf(AbortSignal);
+        esperarSemLogout(aviso);
+        cancelar();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("depois de uma falha transitória, a próxima chamada renova normalmente", async () => {
+      let refreshes = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          if (url.endsWith("/auth/refresh")) {
+            refreshes += 1;
+            if (refreshes === 1) throw new TypeError("Failed to fetch");
+            return jsonResponse({ data: { accessToken: "access-novo", refreshToken: "r2" } });
+          }
+          return PdvTokenStorage.getAccessToken() === "access-novo"
+            ? jsonResponse({ data: { ok: true } })
+            : jsonResponse({}, 401);
+        }),
+      );
+
+      await expect(PdvApiClient.get("/api/v1/pdv/produtos")).rejects.toMatchObject({
+        code: CODIGO_SESSAO_NAO_RENOVADA,
+      });
+      await expect(PdvApiClient.get("/api/v1/pdv/produtos")).resolves.toEqual({ ok: true });
+      expect(PdvTokenStorage.getAccessToken()).toBe("access-novo");
+    });
+
+    it("ehFalhaDeConexao: só rede, timeout, 5xx e sessão não confirmada", () => {
+      expect(ehFalhaDeConexao(new PdvHttpError("rede"))).toBe(true);
+      expect(ehFalhaDeConexao(new PdvHttpError("x", 503))).toBe(true);
+      expect(
+        ehFalhaDeConexao(new PdvHttpError("x", 401, CODIGO_SESSAO_NAO_RENOVADA)),
+      ).toBe(true);
+      expect(ehFalhaDeConexao(new PdvHttpError("x", 401))).toBe(false);
+      expect(ehFalhaDeConexao(new PdvHttpError("x", 400))).toBe(false);
+      expect(ehFalhaDeConexao(new Error("x"))).toBe(false);
+    });
   });
 
   it("API indisponível: falha de rede vira mensagem de conexão", async () => {

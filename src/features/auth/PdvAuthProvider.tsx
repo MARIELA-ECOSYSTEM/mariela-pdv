@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
-import { onSessaoExpirada } from "@/services/api/client";
+import { ehFalhaDeConexao, onSessaoExpirada } from "@/services/api/client";
 import { pdvDataSource } from "@/services/pdv-data-source";
 import type { PdvAuthStatus, PdvVendedor } from "@/types/auth";
 
@@ -69,8 +69,18 @@ export function PdvAuthProvider({ children }: { children: ReactNode }) {
         setVendedor(restaurado);
         gravarVendedorLocal(restaurado);
         setStatus("autenticado");
-      } catch {
+      } catch (error) {
         if (!ativo) return;
+        // F.7 (D-01): falha de CONEXÃO (rede, timeout, servidor indisponível,
+        // sessão não confirmada no refresh) não é recusa da sessão — mantém os
+        // tokens e o vendedor já conhecido neste dispositivo. Se o backend de
+        // fato recusar a sessão depois, `onSessaoExpirada` encerra.
+        const conhecido = lerVendedorLocal();
+        if (ehFalhaDeConexao(error) && conhecido && PdvTokenStorage.getAccessToken()) {
+          setVendedor(conhecido);
+          setStatus("autenticado");
+          return;
+        }
         limparSessaoLocal();
         setStatus("deslogado");
       }
