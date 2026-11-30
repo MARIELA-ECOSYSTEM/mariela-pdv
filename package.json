@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "dev:homolog": "cross-env VITE_PDV_DATA_SOURCE=api VITE_API_URL=http://127.0.0.1:3100 vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "build:desktop": "cross-env BUILD_TARGET=desktop vite build",

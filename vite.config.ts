@@ -4,7 +4,9 @@
 //     nitro (build-only using cloudflare as a default target), VITE_* env injection, @ path alias,
 //     React/TanStack dedupe, error logger plugins, and sandbox detection (port/host/strictPort).
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
+import { readFileSync } from "node:fs";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { criarGuardaBuildDesktop } from "./src/config/guarda-build-desktop";
 
 /**
  * Fase 52.1 — build estático para Tauri, isolado do build web por uma
@@ -30,7 +32,23 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
  */
 const isDesktopBuild = process.env["BUILD_TARGET"] === "desktop";
 
+/**
+ * F.9 — guarda do build desktop: falha ANTES de gerar artefatos se a
+ * configuração de produção estiver ausente, insegura ou não vier de
+ * `.env.production` / `.env.production.local` (ver
+ * src/config/guarda-build-desktop.ts). Inativa fora de BUILD_TARGET=desktop —
+ * dev, preview e publicação da Lovable seguem como antes.
+ */
+function lerArquivoSeExistir(caminho: string): string | null {
+  try {
+    return readFileSync(caminho, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export default defineConfig({
+  plugins: [criarGuardaBuildDesktop({ ativo: isDesktopBuild, lerArquivo: lerArquivoSeExistir })],
   ...(isDesktopBuild ? { nitro: false } : {}),
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).

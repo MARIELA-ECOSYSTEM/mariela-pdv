@@ -60,6 +60,24 @@ describe("validarConfiguracaoProducao", () => {
     expect(() => validarConfiguracaoProducao()).toThrow(/api\/v1/);
   });
 
+  it("F.9: produção com URL HTTP (sem TLS) falha explicitamente", async () => {
+    vi.stubEnv("PROD", true);
+    vi.stubEnv("VITE_PDV_DATA_SOURCE", "api");
+    vi.stubEnv("VITE_API_URL", "http://backend.exemplo.invalid");
+    const { validarConfiguracaoProducao } = await carregarConfig();
+
+    expect(() => validarConfiguracaoProducao()).toThrow(/HTTPS/);
+  });
+
+  it("F.9: produção apontando para host local falha explicitamente", async () => {
+    vi.stubEnv("PROD", true);
+    vi.stubEnv("VITE_PDV_DATA_SOURCE", "api");
+    vi.stubEnv("VITE_API_URL", "https://127.0.0.1:3100");
+    const { validarConfiguracaoProducao } = await carregarConfig();
+
+    expect(() => validarConfiguracaoProducao()).toThrow(/host local/);
+  });
+
   it("produção não é afetada pela validação de desenvolvimento", async () => {
     vi.stubEnv("PROD", true);
     vi.stubEnv("DEV", false);
@@ -110,7 +128,9 @@ describe("F.7 (E-01) — desenvolvimento local nunca fala com servidor remoto po
     };
 
     expect(p(base)).toHaveLength(1);
-    expect(p(base)[0]).toMatch(/backend\.exemplo\.invalid/);
+    expect(p(base)[0]).toMatch(/servidor não local/);
+    // F.9: as mensagens não expõem o valor da URL.
+    expect(p(base)[0]).not.toMatch(/backend\.exemplo\.invalid/);
     expect(p({ ...base, apiUrl: "http://127.0.0.1:3100" })).toEqual([]);
     expect(p({ ...base, fonte: "mock" })).toEqual([]);
     expect(p({ ...base, permitirApiRemota: true })).toEqual([]);

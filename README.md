@@ -56,6 +56,15 @@ Veja `.env.example`.
 - `VITE_PDV_DATA_SOURCE` — `mock` (padrão) ou `api`. Não há fallback silencioso
   para mock quando `api` está configurado.
 
+| Ambiente | Comando | Configuração |
+| --- | --- | --- |
+| Desenvolvimento | `bun run dev` | `.env.development` (versionado): mock, sem backend |
+| Homologação local | `bun run dev:homolog` | API do backend local `http://127.0.0.1:3100`, só para esse comando |
+| Produção (desktop) | `bun run tauri:build` | `.env.production.local` (fora do Git); o build é bloqueado se a configuração faltar ou for insegura |
+
+Não coloque a URL de produção em `.env.local` (vale em todos os modos) e não
+compartilhe arquivos `.env*.local`.
+
 ### Endpoints reais preparados
 
 | Área | Endpoint |
