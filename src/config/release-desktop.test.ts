@@ -77,13 +77,13 @@ describe("versão e distribuição (arquivos reais do repositório)", () => {
   });
 });
 
-describe("URL pública do backend (variável de repositório)", () => {
+describe("URL pública do backend (secret PDV_API_URL)", () => {
   it("válida: HTTPS, host remoto, sem /api/v1", () => {
     expect(problemasUrlRelease(URL_FICTICIA)).toEqual([]);
   });
 
-  it("ausente: orienta a criar a variável de repositório", () => {
-    expect(problemasUrlRelease(undefined)[0]).toMatch(/variável de repositório VITE_API_URL/);
+  it("ausente: orienta a criar o secret PDV_API_URL", () => {
+    expect(problemasUrlRelease(undefined)[0]).toMatch(/secret de repositório PDV_API_URL/);
     expect(problemasUrlRelease("")[0]).toMatch(/não está configurada/);
   });
 

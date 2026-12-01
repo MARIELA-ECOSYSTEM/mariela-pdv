@@ -2,9 +2,10 @@ name: Release do MARIELA PDV (Windows)
 
 # F.13.3 — publicação CONTROLADA, no padrão do MARIELA Backoffice:
 #   1. `verificar` (Ubuntu, só leitura): a tag `vX.Y.Z` aponta para um commit da `main`; a versão confere com
-#      tauri.conf.json, Cargo.toml e Cargo.lock; a distribuição é um único NSIS `currentUser`; a variável de
-#      repositório VITE_API_URL (URL PÚBLICA do backend, não é segredo) é HTTPS, de host remoto e sem /api/v1;
-#      TypeScript e testes passam.
+#      tauri.conf.json, Cargo.toml e Cargo.lock; a distribuição é um único NSIS `currentUser`; a URL do backend
+#      (secret PDV_API_URL) é HTTPS, de host remoto e sem /api/v1; TypeScript e testes passam.
+#      F.13.3.2 — a URL é PÚBLICA (vai embutida no app), mas fica num SECRET só para o GitHub mascará-la nos logs:
+#      variáveis de repositório (`vars`) aparecem em texto no cabeçalho `env:` de cada passo.
 #   2. `publicar` (Windows, só depois de `verificar`): build do MESMO commit com ferramentas fixadas, gerando
 #      SOMENTE o instalador NSIS; o instalador é conferido (um único arquivo, nome e versão, não vazio, SHA-256)
 #      ANTES de criar a release; a release é criada em RASCUNHO com apenas esse instalador anexado. A publicação
@@ -70,14 +71,11 @@ jobs:
       - name: Versão da tag e distribuição (NSIS único, currentUser)
         run: bun --no-env-file scripts/release/conferir-release.ts config "${GITHUB_REF_NAME}"
 
-      # Variável de REPOSITÓRIO (não secret): URL pública do backend. Mascarada nos logs deste job.
-      - name: URL do backend (variável de repositório VITE_API_URL)
-        shell: bash
+      # Secret PDV_API_URL (mascarado automaticamente pelo GitHub em todo o log). O script nunca imprime o valor.
+      - name: URL do backend (secret PDV_API_URL)
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
-        run: |
-          if [ -n "$VITE_API_URL" ]; then echo "::add-mask::$VITE_API_URL"; fi
-          bun --no-env-file scripts/release/conferir-release.ts url
+          VITE_API_URL: ${{ secrets.PDV_API_URL }}
+        run: bun --no-env-file scripts/release/conferir-release.ts url
 
       - name: Instalar dependências (lockfile congelado)
         run: bun install --frozen-lockfile
@@ -122,14 +120,11 @@ jobs:
 
       # Configuração de produção exigida pela guarda do build desktop (F.9): vem de um ARQUIVO de produção.
       # O arquivo é temporário (só neste job), é ignorado pelo Git e é removido no passo `if: always()` abaixo.
-      # A URL só existe no ambiente DESTE passo (não no do build) e é mascarada nos logs.
+      # A URL (secret PDV_API_URL, mascarado) só existe no ambiente DESTE passo — não no do build.
       - name: Criar .env.production.local temporário
-        shell: bash
         env:
-          VITE_API_URL: ${{ vars.VITE_API_URL }}
-        run: |
-          if [ -n "$VITE_API_URL" ]; then echo "::add-mask::$VITE_API_URL"; fi
-          bun --no-env-file scripts/release/conferir-release.ts escrever-env
+          VITE_API_URL: ${{ secrets.PDV_API_URL }}
+        run: bun --no-env-file scripts/release/conferir-release.ts escrever-env
 
       # `tauri build` executa o `beforeBuildCommand` (`bun run build:desktop`, com a guarda da F.9) e empacota.
       # `--bundles nsis` + `bundle.targets: ["nsis"]`: duas travas para um único instalador, sem MSI.
@@ -138,7 +133,9 @@ jobs:
 
       - name: Conferir o instalador (único, nome e versão, não vazio, SHA-256)
         id: instalador
-        run: bun --no-env-file scripts/release/conferir-release.ts artefato "${{ github.ref_name }}"
+        shell: bash
+        # Tag pela variável de ambiente padrão GITHUB_REF_NAME — nunca interpolada no comando.
+        run: bun --no-env-file scripts/release/conferir-release.ts artefato "$GITHUB_REF_NAME"
 
       - name: Remover .env.production.local temporário
         if: always()
@@ -155,6 +152,7 @@ jobs:
           NOTAS: ${{ steps.instalador.outputs.notas }}
         run: |
           gh release create "$GITHUB_REF_NAME" "$INSTALADOR" \
+            --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --draft \
             --title "MARIELA PDV ${GITHUB_REF_NAME}" \

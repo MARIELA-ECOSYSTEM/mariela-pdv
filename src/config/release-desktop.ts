@@ -6,7 +6,7 @@
  *   - a tag `vX.Y.Z` confere com a versão de `tauri.conf.json`, `Cargo.toml`
  *     e do pacote `mariela-pdv` no `Cargo.lock`;
  *   - a distribuição é um único instalador NSIS, por usuário (`currentUser`);
- *   - a URL pública do backend (variável de repositório `VITE_API_URL`) segue
+ *   - a URL pública do backend (secret `PDV_API_URL`, só para mascarar os logs) segue
  *     as mesmas regras de produção da guarda da F.9;
  *   - o bundle gerado tem exatamente um instalador, com o nome esperado.
  *
@@ -96,7 +96,7 @@ export function problemasUrlRelease(url: string | undefined): string[] {
   const problemas = problemasConfiguracaoProducao({ fonte: "api", apiUrl: url ?? "" });
   return problemas.map((p) =>
     p === "VITE_API_URL não está configurada."
-      ? "VITE_API_URL não está configurada. Defina a variável de repositório VITE_API_URL (Settings → Secrets and variables → Actions → Variables)."
+      ? "VITE_API_URL não está configurada. Defina o secret de repositório PDV_API_URL (Settings → Secrets and variables → Actions → Secrets)."
       : p,
   );
 }
