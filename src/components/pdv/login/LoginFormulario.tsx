@@ -53,8 +53,13 @@ export function LoginFormulario({
 
   const mensagem = erroLocal ?? erro;
 
+  // F.14 — aparência dos campos do login do Backoffice (fundo de cartão, borda
+  // que reage ao hover, anel de foco suave). Só classes; o componente Input é o de sempre.
+  const estiloCampo =
+    "h-10 bg-card text-sm placeholder:text-muted-foreground/70 hover:border-primary/30 focus-visible:border-primary/45 focus-visible:ring-[3px] focus-visible:ring-ring/20";
+
   return (
-    <form onSubmit={enviar} noValidate className="mt-8 space-y-4">
+    <form onSubmit={enviar} noValidate className="mt-8 space-y-5">
       <div className="space-y-2">
         <Label htmlFor="login">Código da vendedora</Label>
         <Input
@@ -68,7 +73,7 @@ export function LoginFormulario({
             setErroLocal(null);
           }}
           placeholder="Ex.: VEN-0001"
-          className="h-12"
+          className={estiloCampo}
           disabled={carregando}
           aria-invalid={erroLocal !== null && !codigo.trim() ? true : undefined}
         />
@@ -88,7 +93,7 @@ export function LoginFormulario({
               setErroLocal(null);
             }}
             placeholder="••••••••"
-            className="h-12 pr-12"
+            className={`${estiloCampo} pr-10`}
             disabled={carregando}
             aria-invalid={erroLocal !== null && !senha ? true : undefined}
           />
@@ -100,7 +105,7 @@ export function LoginFormulario({
             aria-pressed={senhaVisivel}
             aria-controls="senha"
             title={senhaVisivel ? "Ocultar senha" : "Mostrar senha"}
-            className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {senhaVisivel ? (
               <EyeOff aria-hidden className="size-4" />
@@ -121,9 +126,9 @@ export function LoginFormulario({
         </p>
       )}
 
-      <Button type="submit" className="h-12 w-full text-base" disabled={carregando}>
+      <Button type="submit" className="h-10 w-full shadow-none" disabled={carregando}>
         {carregando ? <Loader2 className="size-4 animate-spin" /> : null}
-        {carregando ? "Entrando…" : "ENTRAR"}
+        {carregando ? "Entrando…" : "Entrar"}
       </Button>
     </form>
   );

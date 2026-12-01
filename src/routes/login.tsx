@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
+import { Loader2, Moon, Sun } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { MarielaMarca } from "@/components/pdv/MarielaMarca";
 import { LoginFormulario } from "@/components/pdv/login/LoginFormulario";
 import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
+import { usePdvTema } from "@/features/tema/PdvTemaProvider";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -23,8 +25,14 @@ export const Route = createFileRoute("/login")({
   component: LoginPage,
 });
 
+/**
+ * F.14 — mesma composição visual do login do MARIELA Backoffice v0.1.6: painel
+ * da marca em roxo profundo à esquerda e formulário sobre o fundo claro à
+ * direita. Só aparência: a autenticação e o formulário são os de sempre.
+ */
 function LoginPage() {
   const { status, erro, entrar } = usePdvAuth();
+  const { tema, alternarTema } = usePdvTema();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -40,31 +48,62 @@ function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen">
-      <section className="gradient-brand relative hidden flex-1 flex-col justify-between p-14 lg:flex">
-        <MarielaMarca invertido tamanho="lg" />
-        <div className="max-w-md">
-          <p className="brand-title text-3xl leading-snug text-primary-foreground">
-            Moda feminina, atendimento impecável
-          </p>
-          <p className="mt-4 text-sm text-primary-foreground/75">
+    <main className="grid min-h-screen lg:grid-cols-[1.15fr_1fr]">
+      <section className="relative hidden flex-col justify-between overflow-hidden bg-plum px-16 py-16 text-plum-foreground lg:flex">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -right-32 top-1/4 size-[26rem] rounded-full bg-lilac/10 blur-3xl"
+        />
+        <div className="relative">
+          <span className="block font-brand text-4xl font-medium tracking-[0.34em] text-lilac">
+            MARIELA
+          </span>
+          <span
+            aria-hidden
+            className="mt-4 block h-px w-40 bg-linear-to-r from-lilac/85 to-transparent opacity-70"
+          />
+          <span className="mt-4 block text-[0.6rem] font-medium uppercase tracking-[0.3em] text-plum-foreground/50">
+            Ponto de venda
+          </span>
+        </div>
+        <div className="relative max-w-md">
+          <h2 className="font-brand text-[2.75rem] font-medium leading-[1.15]">
+            Moda feminina, atendimento impecável.
+          </h2>
+          <p className="mt-5 text-sm leading-relaxed text-plum-foreground/65">
             Ponto de venda da loja física. Rápido no balcão, elegante como a marca.
           </p>
         </div>
-        <p className="text-xs uppercase tracking-[0.3em] text-primary-foreground/50">
-          Ecossistema Mariela
+        <p className="relative text-[0.6rem] uppercase tracking-[0.22em] text-plum-foreground/40">
+          Acesso restrito · Mariela Loja
         </p>
       </section>
 
-      <section className="flex flex-1 items-center justify-center bg-background px-6 py-12">
+      <section className="relative flex items-center justify-center bg-background px-6 py-14">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={alternarTema}
+          className="absolute right-6 top-6 text-muted-foreground"
+          aria-label={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
+          title={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
+        >
+          {tema === "escuro" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+        </Button>
+
         <div className="w-full max-w-sm">
-          <div className="lg:hidden">
+          {/* Telas estreitas (sem o painel da marca): assinatura compacta. */}
+          <div className="mb-10 lg:hidden">
             <MarielaMarca tamanho="lg" />
           </div>
 
-          <h1 className="mt-10 text-2xl font-semibold text-foreground">Acesso do vendedor</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Entre com seus dados para abrir a operação de venda.
+          <span className="block text-[0.6875rem] font-medium uppercase leading-4 tracking-[0.16em] text-muted-foreground">
+            Acesso da vendedora
+          </span>
+          <h1 className="mt-2 font-brand text-4xl font-medium text-foreground">Entrar no PDV</h1>
+          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+            Entre com seu código e senha para abrir a operação de venda.
           </p>
 
           <LoginFormulario
