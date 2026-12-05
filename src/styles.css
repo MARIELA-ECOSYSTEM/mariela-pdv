@@ -184,3 +184,72 @@
 @utility gradient-brand {
   background-image: var(--gradient-brand);
 }
+
+/* ------------------------------------------------------------------------
+ * G.3/G.4 — comprovante de venda.
+ * O "papel" é sempre claro, em qualquer tema: a assinatura usa a cor do tema
+ * claro (no escuro, --brand é quase branca e sumiria no papel).
+ * ---------------------------------------------------------------------- */
+.comprovante-papel {
+  --brand: oklch(0.28 0.095 305);
+  color-scheme: light;
+}
+
+/* Cópia usada SÓ na impressão: fica fora da tela (mas com layout, para medir
+ * a altura do cupom) e é a única coisa visível ao imprimir. */
+.comprovante-impressao {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  visibility: hidden;
+  pointer-events: none;
+  background: #fff;
+  color: #18181b;
+}
+
+.comprovante-impressao[data-formato="a4"] {
+  width: 210mm;
+  padding: 14mm 16mm;
+}
+
+.comprovante-impressao[data-formato="cupom"] {
+  width: 80mm;
+  padding: 4mm 4mm 6mm;
+}
+
+@media print {
+  html[data-comprovante-impressao],
+  html[data-comprovante-impressao] body {
+    background: #fff !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  /* Isolamento: app, barra de ações, diálogos e fundo escuro não imprimem. */
+  html[data-comprovante-impressao] body > *:not(.comprovante-impressao) {
+    display: none !important;
+  }
+
+  html[data-comprovante-impressao] .comprovante-impressao {
+    position: static;
+    left: auto;
+    visibility: visible;
+  }
+
+  .comprovante-impressao,
+  .comprovante-impressao * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Informações relacionadas não se separam entre páginas. */
+  .comprovante-impressao .comprovante-bloco,
+  .comprovante-impressao tr {
+    break-inside: avoid;
+  }
+
+  .comprovante-impressao .comprovante-rotulo {
+    break-after: avoid;
+  }
+}

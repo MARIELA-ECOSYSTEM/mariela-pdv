@@ -89,16 +89,81 @@ export interface PdvVendaPayload {
   totalParcelas?: number | undefined;
 }
 
+/** G.2 — item como REGISTRADO pelo backend (cópia gravada na venda; nunca o carrinho local). */
+export interface PdvVendaItemRegistrado {
+  produtoId?: string | undefined;
+  codProduto?: string | undefined;
+  nome: string;
+  cor?: string | null | undefined;
+  tamanho?: string | null | undefined;
+  quantidade: number;
+  precoOriginal?: number | undefined;
+  precoPraticado: number;
+  emPromocao?: boolean | undefined;
+  descontoItem?: number | undefined;
+  subtotal: number;
+}
+
+/** G.2 — pagamento recebido no ato, como registrado (o Fiado nunca aparece aqui). */
+export interface PdvVendaPagamentoRegistrado {
+  forma: string;
+  valor: number;
+  parcelas?: number | undefined;
+  modalidade?: "dinheiro" | "pix" | "debito" | "credito" | null | undefined;
+  dataPagamento?: string | undefined;
+}
+
+/** G.2 — parcela do saldo pendente (Fiado), como registrada. Datas em ISO 8601. */
+export interface PdvVendaParcelaRegistrada {
+  numero: number;
+  total: number;
+  valor: number;
+  vencimento: string;
+  pagoEm?: string | null | undefined;
+}
+
 /**
  * Resposta de POST /api/v1/pdv/vendas (a Venda serializada pelo backend).
- * Só os campos usados pelo PDV; `codigo`/`valorFinal` são a confirmação
- * oficial exibida à vendedora.
+ * `codigo`/`valorFinal` são a confirmação oficial exibida à vendedora; os
+ * demais campos (G.2) são os dados REGISTRADOS usados pelo comprovante —
+ * todos opcionais aqui porque o contrato HTTP não muda e o PDV não exige
+ * nenhum deles para concluir a venda.
  */
 export interface PdvVendaCriada {
   id: string;
   codigo?: string | undefined;
   valorFinal?: number | undefined;
   status?: string | undefined;
+  /** Número de exibição (6 dígitos). */
+  numero?: string | undefined;
+  /** ISO 8601. */
+  dataVenda?: string | undefined;
+  clienteId?: string | null | undefined;
+  clienteNome?: string | undefined;
+  vendedorNome?: string | undefined;
+  caixaCodigo?: string | null | undefined;
+  itens?: PdvVendaItemRegistrado[] | undefined;
+  valorBruto?: number | undefined;
+  descontoPromocional?: number | undefined;
+  descontoVenda?: number | undefined;
+  descontoTotal?: number | undefined;
+  valorPago?: number | undefined;
+  valorPendente?: number | undefined;
+  formaPagamento?: string | undefined;
+  totalParcelas?: number | undefined;
+  pagamentos?: PdvVendaPagamentoRegistrado[] | undefined;
+  parcelas?: PdvVendaParcelaRegistrada[] | undefined;
+}
+
+/**
+ * G.2 — cópia MÍNIMA do cliente no momento da finalização, para o comprovante
+ * (o cliente da tela é limpo em "Nova venda"). Só o necessário: nada além disto.
+ */
+export interface PdvClienteComprovante {
+  id: string;
+  codigo?: string | undefined;
+  nome: string;
+  telefone?: string | undefined;
 }
 
 /** Estado local da tentativa de venda (somente frontend). */
@@ -115,6 +180,10 @@ export interface PdvVendaTentativa {
   codigo?: string | undefined;
   /** Valor final oficial devolvido pelo backend. */
   valorFinal?: number | undefined;
+  /** G.2 — dados da venda REGISTRADA pelo backend (só em `concluida`), para o comprovante. */
+  vendaConfirmada?: PdvVendaCriada | undefined;
+  /** G.2 — cópia mínima do cliente desta tentativa (independe do estado da tela). */
+  cliente?: PdvClienteComprovante | undefined;
   /**
    * Resultado de uma tentativa anterior AINDA não resolvida com esta mesma
    * chave: `desconhecida` (pode ter sido registrada) ou `conflito` (foi

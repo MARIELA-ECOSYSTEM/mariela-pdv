@@ -351,7 +351,11 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
    */
   function enviarVenda() {
     if (caixa !== "aberto") return;
-    const envio = controleVenda.finalizar(montarPayload(), { itens: carrinho.itens, total });
+    const envio = controleVenda.finalizar(montarPayload(), {
+      itens: carrinho.itens,
+      total,
+      cliente,
+    });
     // Um único diálogo por vez: o resultado aparece no VendaDialog.
     if (envio) setConferenciaAberta(false);
   }

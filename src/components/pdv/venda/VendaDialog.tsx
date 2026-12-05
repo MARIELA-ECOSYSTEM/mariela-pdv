@@ -1,8 +1,11 @@
-import { CheckCircle2, CircleHelp, Clock, Loader2, TriangleAlert } from "lucide-react";
+import { useMemo, useState } from "react";
+import { CheckCircle2, CircleHelp, Clock, FileText, Loader2, TriangleAlert } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { montarModeloComprovante } from "@/lib/comprovante";
 import { formatMoeda } from "@/lib/format";
 import type { PdvVendaTentativa } from "@/types/venda";
+import { ComprovanteDialog } from "./ComprovanteDialog";
 
 /**
  * Resultado do envio da venda. Regras de fechamento:
@@ -24,6 +27,19 @@ export function VendaDialog({
 }) {
   const aberto = !!tentativa && tentativa.estado !== "rascunho";
   const estado = tentativa?.estado;
+
+  // G.3 — comprovante: só da venda CONCLUÍDA, montado da venda registrada.
+  // Leitura pura: não envia nada nem altera a tentativa.
+  const vendaConfirmada = estado === "concluida" ? tentativa?.vendaConfirmada : undefined;
+  const clienteComprovante = tentativa?.cliente;
+  const modelo = useMemo(
+    () => montarModeloComprovante(vendaConfirmada, clienteComprovante),
+    [vendaConfirmada, clienteComprovante],
+  );
+  // Ligado à chave da tentativa: uma nova venda nunca herda o comprovante aberto.
+  const [comprovanteDaChave, setComprovanteDaChave] = useState<string | null>(null);
+  const comprovanteAberto =
+    !!modelo && !!tentativa && comprovanteDaChave === tentativa.idempotencyKey;
 
   function fechar() {
     if (estado === "processando") return;
@@ -75,6 +91,21 @@ export function VendaDialog({
             <p className="text-sm text-muted-foreground">
               {tentativa?.itens?.length ?? 0} item(ns) vendidos com sucesso.
             </p>
+            {modelo ? (
+              <Button
+                variant="secondary"
+                className="mt-2 h-11 w-full"
+                onClick={() => setComprovanteDaChave(tentativa?.idempotencyKey ?? null)}
+                data-comprovante="abrir"
+              >
+                <FileText className="size-4" />
+                Ver comprovante
+              </Button>
+            ) : (
+              <p className="text-xs text-muted-foreground" data-comprovante="indisponivel">
+                Comprovante indisponível para esta venda. A venda está registrada.
+              </p>
+            )}
             <Button className="mt-2 h-12 w-full text-base" onClick={onNovaVenda}>
               NOVA VENDA
             </Button>
@@ -124,6 +155,13 @@ export function VendaDialog({
           </div>
         )}
       </DialogContent>
+      {modelo && (
+        <ComprovanteDialog
+          aberto={comprovanteAberto}
+          modelo={modelo}
+          onFechar={() => setComprovanteDaChave(null)}
+        />
+      )}
     </Dialog>
   );
 }

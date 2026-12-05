@@ -22,8 +22,10 @@
  *  3. Enquanto um envio está em andamento, qualquer novo envio é ignorado
  *     (duplo clique, Ctrl+Enter, "Tentar novamente" repetido).
  */
+import { copiarClienteParaComprovante, copiarVendaConfirmada } from "@/lib/comprovante";
 import { PdvHttpError } from "@/services/api/client";
 import type { PdvItemCarrinho } from "@/types/carrinho";
+import type { PdvCliente } from "@/types/cliente";
 import type { PdvVendaCriada, PdvVendaPayload, PdvVendaTentativa } from "@/types/venda";
 
 export const MENSAGEM_RESULTADO_DESCONHECIDO =
@@ -73,6 +75,8 @@ export function classificarFalhaVenda(error: unknown): { tipo: FalhaVenda; mensa
 export interface ResumoVenda {
   itens: PdvItemCarrinho[];
   total: number;
+  /** G.2 — cliente da tela no momento do envio; só uma cópia mínima é guardada. */
+  cliente?: Pick<PdvCliente, "id" | "codigo" | "nome" | "telefone"> | null | undefined;
 }
 
 export interface ControleVenda {
@@ -118,6 +122,8 @@ export function criarControleVenda(deps: {
         vendaId: venda.id,
         codigo: venda.codigo,
         valorFinal: venda.valorFinal,
+        // G.2 — a venda como REGISTRADA pelo backend, para o comprovante (só leitura).
+        vendaConfirmada: copiarVendaConfirmada(venda),
       });
     } catch (error) {
       if (atual?.idempotencyKey !== chave) return;
@@ -150,6 +156,8 @@ export function criarControleVenda(deps: {
         estado: "processando",
         itens: resumo.itens,
         total: resumo.total,
+        // G.2 — cópia do cliente DESTE envio (a tela limpa o cliente em "Nova venda").
+        cliente: copiarClienteParaComprovante(resumo.cliente),
         pendencia: atual?.pendencia,
       });
       return executar(payload, chave);
