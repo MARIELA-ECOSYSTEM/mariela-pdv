@@ -4,6 +4,8 @@ import { Loader2, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarielaMarca } from "@/components/pdv/MarielaMarca";
 import { LoginFormulario } from "@/components/pdv/login/LoginFormulario";
+import { AtualizacaoStatus } from "@/components/pdv/login/AtualizacaoStatus";
+import { useAtualizacao } from "@/features/atualizacao/useAtualizacao";
 import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
 import { usePdvTema } from "@/features/tema/PdvTemaProvider";
 
@@ -34,6 +36,9 @@ function LoginPage() {
   const { status, erro, entrar } = usePdvAuth();
   const { tema, alternarTema } = usePdvTema();
   const navigate = useNavigate();
+  // Verificação de atualização (mesmo mecanismo do Backoffice). Independente do
+  // login: nunca bloqueia o formulário, mesmo se falhar.
+  const atualizacao = useAtualizacao();
 
   useEffect(() => {
     if (status === "autenticado") void navigate({ to: "/" });
@@ -114,6 +119,8 @@ function LoginPage() {
             erro={erro && (status === "erro" || status === "deslogado") ? erro : null}
             onEntrar={entrarComDados}
           />
+
+          <AtualizacaoStatus status={atualizacao} />
 
           {status === "carregando" && (
             <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
