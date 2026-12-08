@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MessageCircle, Printer, TriangleAlert, X } from "lucide-react";
+import { Info, MessageCircle, Printer, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,6 +18,8 @@ import {
   prepararPagina,
 } from "@/lib/impressao-comprovante";
 import { cn } from "@/lib/utils";
+import { montarLinkWhatsappComprovante } from "@/lib/whatsapp-comprovante";
+import { abrirConversaWhatsapp, MENSAGEM_FALHA_WHATSAPP } from "@/services/whatsapp/abrir-conversa";
 import { ComprovanteCupom } from "./ComprovanteCupom";
 import { ComprovanteDocumento } from "./ComprovanteDocumento";
 
@@ -46,7 +48,11 @@ function Comprovante({
  *
  * Impressão: `window.print()` (o diálogo do sistema também salva em PDF).
  * Uma cópia do comprovante, fora da tela, é a ÚNICA coisa que imprime (ver
- * styles.css). WhatsApp (G.5) continua só como estrutura, desabilitado.
+ * styles.css).
+ *
+ * WhatsApp (G.5): só no clique, abre `wa.me` com o telefone e a mensagem
+ * montados DESTE modelo (nunca de outra venda ou da tela). Nada é enviado nem
+ * anexado: a vendedora anexa o PDF salvo e decide se envia.
  */
 export function ComprovanteDialog({
   aberto,
@@ -79,6 +85,36 @@ export function ComprovanteDialog({
     setErroImpressao(null);
     setFormato(valor);
   }
+
+  // G.5 — link derivado só do modelo (independe do formato A4/Cupom).
+  const linkWhatsapp = useMemo(() => montarLinkWhatsappComprovante(modelo), [modelo]);
+  // O erro fica preso à venda em que aconteceu: outra venda nunca o herda.
+  const [erroWhatsapp, setErroWhatsapp] = useState<{ vendaId: string; mensagem: string } | null>(
+    null,
+  );
+  const [abrindoWhatsapp, setAbrindoWhatsapp] = useState(false);
+  const abrindoRef = useRef(false);
+
+  async function abrirWhatsapp() {
+    if (!linkWhatsapp.valido || abrindoRef.current) return;
+    abrindoRef.current = true;
+    setAbrindoWhatsapp(true);
+    setErroWhatsapp(null);
+    const vendaId = modelo.venda.id;
+    try {
+      await abrirConversaWhatsapp(linkWhatsapp.url);
+    } catch (error) {
+      const mensagem =
+        error instanceof Error && error.message ? error.message : MENSAGEM_FALHA_WHATSAPP;
+      setErroWhatsapp({ vendaId, mensagem });
+    } finally {
+      abrindoRef.current = false;
+      setAbrindoWhatsapp(false);
+    }
+  }
+
+  const erroWhatsappAtual =
+    erroWhatsapp && erroWhatsapp.vendaId === modelo.venda.id ? erroWhatsapp.mensagem : null;
 
   return (
     <Dialog open={aberto} onOpenChange={(v) => !v && onFechar()}>
@@ -123,8 +159,9 @@ export function ComprovanteDialog({
             </Button>
             <Button
               variant="secondary"
-              disabled
-              title="Disponível em breve"
+              disabled={!linkWhatsapp.valido || abrindoWhatsapp}
+              title={linkWhatsapp.valido ? "Abrir conversa no WhatsApp" : linkWhatsapp.motivo}
+              onClick={abrirWhatsapp}
               data-comprovante="acao-whatsapp"
             >
               <MessageCircle className="size-4" />
@@ -147,6 +184,33 @@ export function ComprovanteDialog({
             {erroImpressao}
           </div>
         )}
+
+        {erroWhatsappAtual && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 border-b border-border bg-destructive/10 px-6 py-2 text-sm text-destructive"
+            data-comprovante="erro-whatsapp"
+          >
+            <TriangleAlert className="size-4 shrink-0" />
+            {erroWhatsappAtual}
+          </div>
+        )}
+
+        <div
+          className="flex items-center gap-2 border-b border-border bg-card px-6 py-2 text-xs text-muted-foreground"
+          data-comprovante="whatsapp-info"
+        >
+          <Info className="size-3.5 shrink-0" />
+          {linkWhatsapp.valido ? (
+            <span data-comprovante="whatsapp-orientacao">
+              Salve o PDF em Imprimir / PDF e anexe-o manualmente na conversa.
+            </span>
+          ) : (
+            <span data-comprovante="whatsapp-motivo">
+              WhatsApp indisponível: {linkWhatsapp.motivo}
+            </span>
+          )}
+        </div>
 
         <div
           className="flex-1 overflow-y-auto bg-muted/40 px-6 py-8"

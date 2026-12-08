@@ -4,14 +4,25 @@
  */
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { criarControleVenda } from "@/features/venda/controle-venda";
 import { montarModeloComprovante } from "@/lib/comprovante";
 import type { PdvVendaCriada, PdvVendaPayload, PdvVendaTentativa } from "@/types/venda";
 import { ComprovanteDocumento } from "./ComprovanteDocumento";
 import { VendaDialog } from "./VendaDialog";
 
+// G.5 — a abertura do WhatsApp é sempre falsa: nenhum link real é aberto.
+const whatsapp = vi.hoisted(() => ({ abrir: vi.fn() }));
+vi.mock("@/services/whatsapp/abrir-conversa", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/whatsapp/abrir-conversa")>()),
+  abrirConversaWhatsapp: whatsapp.abrir,
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  whatsapp.abrir.mockReset().mockResolvedValue(undefined);
+});
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -143,11 +154,12 @@ describe("abrir e fechar o comprovante", () => {
     expect(cb.onNovaVenda).not.toHaveBeenCalled();
   });
 
-  it("G.4: impressão ativa; WhatsApp continua só como estrutura (desabilitado)", () => {
+  it("G.4/G.5: impressão ativa; consumidor final → WhatsApp desabilitado com motivo", () => {
     montarVendaDialog(tentativaConcluida());
     clicar(sel("abrir"));
     expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
     expect((sel("acao-whatsapp") as HTMLButtonElement).disabled).toBe(true);
+    expect(texto("whatsapp-motivo")).toBe("WhatsApp indisponível: Venda sem cliente identificado.");
   });
 
   it("modelo indisponível: sem botão, aviso discreto e a venda continua concluída", () => {
@@ -325,6 +337,172 @@ describe("conteúdo do comprovante (somente o registrado)", () => {
     expect(texto("pagamentos")).toContain("Nenhum pagamento no ato.");
     expect(texto("saldo-pendente")).toMatch(/R\$\s*100,00/);
     expect(texto("parcelas")).toContain("1/1");
+  });
+});
+
+describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
+  const ANA = { id: "c1", codigo: "CLI-0001", nome: "Ana Souza", telefone: "(83) 99999-1234" };
+
+  function comCliente(extra: Partial<PdvVendaTentativa> = {}, cliente = ANA) {
+    return tentativaConcluida({
+      vendaConfirmada: venda({ clienteId: cliente.id, clienteNome: cliente.nome }),
+      cliente,
+      ...extra,
+    });
+  }
+
+  const botao = () => sel("acao-whatsapp") as HTMLButtonElement;
+  const clicarAsync = async (el: Element | null) => {
+    expect(el).not.toBeNull();
+    await act(async () => (el as HTMLElement).click());
+  };
+  const urlAberta = (i = 0) => whatsapp.abrir.mock.calls[i]?.[0] as string;
+
+  it("telefone válido: botão habilitado e orientação de anexo manual", () => {
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    expect(botao().disabled).toBe(false);
+    expect(texto("whatsapp-orientacao")).toBe(
+      "Salve o PDF em Imprimir / PDF e anexe-o manualmente na conversa.",
+    );
+    expect(sel("whatsapp-motivo")).toBeNull();
+  });
+
+  it("sem telefone ou com telefone inválido: desabilitado, com motivo legível", () => {
+    montarVendaDialog(comCliente({}, { ...ANA, telefone: "" }));
+    clicar(sel("abrir"));
+    expect(botao().disabled).toBe(true);
+    expect(texto("whatsapp-motivo")).toBe(
+      "WhatsApp indisponível: Cliente sem telefone cadastrado.",
+    );
+    clicar(sel("acao-fechar"));
+
+    montarVendaDialog(
+      comCliente({ idempotencyKey: "chave-x" }, { ...ANA, telefone: "(20) 99999-1234" }),
+    );
+    clicar(sel("abrir"));
+    expect(botao().disabled).toBe(true);
+    expect(texto("whatsapp-motivo")).toContain("DDD");
+    expect(sel("whatsapp-orientacao")).toBeNull();
+  });
+
+  it("cliente da cópia diferente do da venda: desabilitado", () => {
+    montarVendaDialog(
+      tentativaConcluida({
+        vendaConfirmada: venda({ clienteId: "c1", clienteNome: "Ana Souza" }),
+        cliente: { ...ANA, id: "c2" },
+      }),
+    );
+    clicar(sel("abrir"));
+    expect(botao().disabled).toBe(true);
+    expect(sel("whatsapp-motivo")).not.toBeNull();
+  });
+
+  it("nada abre sozinho: montar, abrir o comprovante e trocar A4/Cupom não chamam a abertura", () => {
+    montarVendaDialog(comCliente());
+    expect(whatsapp.abrir).not.toHaveBeenCalled();
+    clicar(sel("abrir"));
+    clicar(sel("formato-cupom"));
+    clicar(sel("formato-a4"));
+    clicar(sel("acao-fechar"));
+    clicar(sel("abrir"));
+    expect(whatsapp.abrir).not.toHaveBeenCalled();
+  });
+
+  it("um clique = uma abertura, com a URL desta venda; clique repetido durante a abertura é ignorado", async () => {
+    let concluir: () => void = () => {};
+    whatsapp.abrir.mockImplementation(() => new Promise<void>((r) => (concluir = r)));
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+
+    await clicarAsync(botao());
+    expect(botao().disabled).toBe(true); // em andamento
+    await clicarAsync(botao());
+    expect(whatsapp.abrir).toHaveBeenCalledTimes(1);
+    await act(async () => concluir());
+    expect(botao().disabled).toBe(false);
+
+    const url = urlAberta();
+    expect(url.startsWith("https://wa.me/5583999991234?text=")).toBe(true);
+    const msg = decodeURIComponent(url.split("?text=")[1]!);
+    expect(msg).toContain("compra nº 000010,");
+    expect(msg).toMatch(/R\$\s*100,00/);
+    expect(msg).not.toContain("Ana");
+  });
+
+  it("troca A4/Cupom não altera o link", async () => {
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    clicar(sel("formato-cupom"));
+    await clicarAsync(botao());
+    expect(whatsapp.abrir).toHaveBeenCalledTimes(2);
+    expect(urlAberta(1)).toBe(urlAberta(0));
+  });
+
+  it("falha ao abrir: alerta no diálogo; o comprovante continua aberto", async () => {
+    whatsapp.abrir.mockRejectedValue(new Error("Não foi possível abrir o WhatsApp."));
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    expect(sel("erro-whatsapp")?.getAttribute("role")).toBe("alert");
+    expect(texto("erro-whatsapp")).toBe("Não foi possível abrir o WhatsApp.");
+    expect(sel("documento")).not.toBeNull();
+    expect(botao().disabled).toBe(false);
+  });
+
+  it("nova venda não herda telefone, link nem erro da anterior", async () => {
+    whatsapp.abrir.mockRejectedValueOnce(new Error("falhou"));
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    expect(sel("erro-whatsapp")).not.toBeNull();
+
+    montarVendaDialog(null); // NOVA VENDA
+
+    const carol = { id: "c2", codigo: "CLI-0002", nome: "Carol", telefone: "(21) 98455-6612" };
+    montarVendaDialog(
+      tentativaConcluida({
+        idempotencyKey: "chave-2",
+        vendaConfirmada: venda({
+          id: "v2",
+          codigo: "VENDA-2",
+          numero: "000011",
+          clienteId: "c2",
+          clienteNome: "Carol",
+        }),
+        cliente: carol,
+      }),
+    );
+    clicar(sel("abrir"));
+    expect(sel("erro-whatsapp")).toBeNull();
+    await clicarAsync(botao());
+    const url = urlAberta(1);
+    expect(url.startsWith("https://wa.me/5521984556612?text=")).toBe(true);
+    expect(url).not.toContain("5583999991234");
+    expect(decodeURIComponent(url)).toContain("nº 000011,");
+
+    // E uma venda seguinte SEM cliente não reaproveita o telefone anterior.
+    montarVendaDialog(null);
+    montarVendaDialog(
+      tentativaConcluida({
+        idempotencyKey: "chave-3",
+        vendaConfirmada: venda({ id: "v3", codigo: "VENDA-3" }),
+      }),
+    );
+    clicar(sel("abrir"));
+    expect(botao().disabled).toBe(true);
+  });
+
+  it("nenhuma requisição: usar o WhatsApp não chama fetch nem a finalização", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("proibido"));
+    const cb = montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+    expect(cb.onTentarNovamente).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });
 
