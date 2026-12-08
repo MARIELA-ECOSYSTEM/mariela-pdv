@@ -4,14 +4,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { montarModeloComprovante } from "@/lib/comprovante";
 import { formatMoeda } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { PdvVendaTentativa } from "@/types/venda";
 import { ComprovanteDialog } from "./ComprovanteDialog";
 
 /**
  * Resultado do envio da venda. Regras de fechamento:
  *  - processando: não fecha;
- *  - concluída: fechar equivale a "Nova venda" (o carrinho já vendido nunca
- *    volta para a tela, evitando um segundo envio do mesmo carrinho);
+ *  - concluída (G.9): NÃO fecha — Esc, X e clique fora não fazem nada; só o
+ *    botão "NOVA VENDA" encerra a venda (e descarta o comprovante). O carrinho
+ *    já vendido nunca volta para a tela, evitando um segundo envio;
  *  - demais: fechar volta ao carrinho mantendo a MESMA tentativa (mesma chave).
  */
 export function VendaDialog({
@@ -41,15 +43,29 @@ export function VendaDialog({
   const comprovanteAberto =
     !!modelo && !!tentativa && comprovanteDaChave === tentativa.idempotencyKey;
 
+  const concluida = estado === "concluida";
+
   function fechar() {
     if (estado === "processando") return;
-    if (estado === "concluida") onNovaVenda();
-    else onVoltarAoCarrinho();
+    // G.9 — venda concluída: fechar não descarta o comprovante nem inicia outra
+    // venda. A única saída é o botão explícito "NOVA VENDA".
+    if (concluida) return;
+    onVoltarAoCarrinho();
   }
 
   return (
     <Dialog open={aberto} onOpenChange={(v) => !v && fechar()}>
-      <DialogContent className="max-w-md">
+      <DialogContent
+        // Concluída: sem o X (não teria efeito) e com Esc/clique fora barrados.
+        className={cn("max-w-md", concluida && "[&>button:last-child]:hidden")}
+        onEscapeKeyDown={(e) => {
+          if (concluida) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (concluida) e.preventDefault();
+        }}
+        data-venda="dialogo"
+      >
         <DialogHeader>
           <DialogTitle>
             {estado === "processando" && "Registrando a venda"}

@@ -208,6 +208,160 @@ describe("abrir e fechar o comprovante", () => {
   });
 });
 
+describe("G.9 — venda concluída: só 'NOVA VENDA' encerra (comprovante protegido)", () => {
+  const conteudoVenda = () => document.querySelector<HTMLElement>('[data-venda="dialogo"]');
+  /** O X do DialogContent (último botão filho, com o texto acessível "Close"). */
+  const botaoX = () => {
+    const ultimo = conteudoVenda()?.lastElementChild;
+    return ultimo instanceof HTMLButtonElement && ultimo.textContent?.includes("Close")
+      ? ultimo
+      : null;
+  };
+  const esc = (alvo: Element) =>
+    act(() => {
+      alvo.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+  /** Clique fora: o Radix registra o ouvinte de pointerdown no próximo tick. */
+  const cliqueFora = async () => {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => {
+      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+  };
+  const botaoNovaVenda = () =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "NOVA VENDA",
+    ) ?? null;
+
+  function semEfeito(cb: ReturnType<typeof montarVendaDialog>) {
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+    expect(cb.onVoltarAoCarrinho).not.toHaveBeenCalled();
+    expect(cb.onTentarNovamente).not.toHaveBeenCalled();
+    expect(conteudoVenda()).not.toBeNull();
+    expect(corpo()).toContain("Venda concluída");
+  }
+
+  it("Esc não fecha a venda concluída nem inicia nova venda", () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    esc(conteudoVenda()!);
+    esc(conteudoVenda()!);
+    semEfeito(cb);
+  });
+
+  it("controle: o MESMO Esc fecha um estado não concluído (o evento simulado chega ao diálogo)", () => {
+    const cb = montarVendaDialog(tentativaConcluida({ estado: "erro", mensagemErro: "x" }));
+    esc(conteudoVenda()!);
+    expect(cb.onVoltarAoCarrinho).toHaveBeenCalledTimes(1);
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+  });
+
+  it("X: escondido na venda concluída e, mesmo acionado, não fecha nem inicia nova venda", () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    expect(conteudoVenda()!.className).toContain("[&>button:last-child]:hidden");
+    const x = botaoX();
+    expect(x).not.toBeNull();
+    clicar(x);
+    semEfeito(cb);
+  });
+
+  it("controle: o MESMO X fecha um estado não concluído e fica visível", () => {
+    const cb = montarVendaDialog(tentativaConcluida({ estado: "erro", mensagemErro: "x" }));
+    expect(conteudoVenda()!.className).not.toContain("[&>button:last-child]:hidden");
+    clicar(botaoX());
+    expect(cb.onVoltarAoCarrinho).toHaveBeenCalledTimes(1);
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+  });
+
+  it("clique fora não fecha a venda concluída nem inicia nova venda", async () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    await cliqueFora();
+    semEfeito(cb);
+  });
+
+  it("controle: o MESMO clique fora fecha um estado não concluído", async () => {
+    const cb = montarVendaDialog(tentativaConcluida({ estado: "erro", mensagemErro: "x" }));
+    await cliqueFora();
+    expect(cb.onVoltarAoCarrinho).toHaveBeenCalledTimes(1);
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+  });
+
+  it("dois Esc seguidos (fecha o comprovante, depois a venda): o 2º não descarta nada", () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    clicar(sel("abrir"));
+    esc(sel("dialogo")!); // fecha só o comprovante (comportamento existente)
+    expect(sel("documento")).toBeNull();
+    esc(conteudoVenda()!); // antes da G.9, isto iniciava uma nova venda
+    semEfeito(cb);
+  });
+
+  it("depois das tentativas de fechar, o comprovante continua acessível", async () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    esc(conteudoVenda()!);
+    clicar(botaoX());
+    await cliqueFora();
+    clicar(sel("abrir"));
+    expect(sel("documento")).not.toBeNull();
+    expect(texto("codigo")).toBe("VENDA-2026-12-05-0010");
+    semEfeito(cb);
+  });
+
+  it("'NOVA VENDA' chama onNovaVenda exatamente uma vez", () => {
+    const cb = montarVendaDialog(tentativaConcluida());
+    clicar(botaoNovaVenda());
+    expect(cb.onNovaVenda).toHaveBeenCalledTimes(1);
+    expect(cb.onVoltarAoCarrinho).not.toHaveBeenCalled();
+  });
+
+  it("'NOVA VENDA' com o controle real: limpa a tentativa e a próxima venda usa chave nova", async () => {
+    const enviar = vi.fn().mockResolvedValue(venda());
+    let n = 0;
+    const controle = criarControleVenda({ enviar, gerarChave: () => `chave-${++n}` });
+    const payload = { itens: [], pagamentos: [] } as unknown as PdvVendaPayload;
+    await controle.finalizar(payload, { itens: [], total: 100 });
+    expect(controle.tentativa?.estado).toBe("concluida");
+
+    const onNovaVenda = vi.fn(() => {
+      controle.iniciarNovaVenda();
+    });
+    renderizar(
+      createElement(VendaDialog, {
+        tentativa: controle.tentativa,
+        onVoltarAoCarrinho: vi.fn(),
+        onNovaVenda,
+        onTentarNovamente: vi.fn(),
+      }),
+    );
+    esc(conteudoVenda()!);
+    expect(controle.tentativa?.estado).toBe("concluida"); // Esc não limpou nada
+    clicar(botaoNovaVenda());
+    expect(onNovaVenda).toHaveBeenCalledTimes(1);
+    expect(controle.tentativa).toBeNull();
+
+    await controle.finalizar(payload, { itens: [], total: 100 });
+    expect(enviar).toHaveBeenCalledTimes(2);
+    expect(enviar.mock.calls[0]![1]).toBe("chave-1");
+    expect(enviar.mock.calls[1]![1]).toBe("chave-2");
+  });
+
+  it("pendências preservadas: processando não fecha; desconhecida/conflito voltam ao carrinho com a mesma tentativa", () => {
+    let cb = montarVendaDialog(tentativaConcluida({ estado: "processando" }));
+    esc(conteudoVenda()!);
+    expect(cb.onVoltarAoCarrinho).not.toHaveBeenCalled();
+    expect(cb.onNovaVenda).not.toHaveBeenCalled();
+    expect(corpo()).toContain("Registrando a venda");
+
+    for (const estado of ["desconhecida", "conflito"] as const) {
+      cb = montarVendaDialog(tentativaConcluida({ estado, mensagemErro: "x" }));
+      esc(conteudoVenda()!);
+      expect(cb.onVoltarAoCarrinho, estado).toHaveBeenCalledTimes(1);
+      expect(cb.onNovaVenda, estado).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("conteúdo do comprovante (somente o registrado)", () => {
   it("venda comum: cabeçalho, número, data, vendedora, item e total", () => {
     documento(venda());
