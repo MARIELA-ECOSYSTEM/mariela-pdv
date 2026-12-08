@@ -36,14 +36,14 @@ describe("tag", () => {
 });
 
 describe("versão e distribuição (arquivos reais do repositório)", () => {
-  it("v0.1.2 confere nos três arquivos, com NSIS único e currentUser", () => {
-    expect(problemasDaRelease("v0.1.2", ARQUIVOS)).toEqual([]);
+  it("v0.1.3 confere nos três arquivos, com NSIS único e currentUser", () => {
+    expect(problemasDaRelease("v0.1.3", ARQUIVOS)).toEqual([]);
   });
 
   it("tag de outra versão falha nos três arquivos (antes do build)", () => {
-    const p = problemasDaRelease("v0.1.3", ARQUIVOS);
+    const p = problemasDaRelease("v0.1.4", ARQUIVOS);
     expect(p).toHaveLength(3);
-    expect(p.every((m) => /mas a tag é v0\.1\.3/.test(m))).toBe(true);
+    expect(p.every((m) => /mas a tag é v0\.1\.4/.test(m))).toBe(true);
   });
 
   it("tag fora do formato falha", () => {
@@ -53,8 +53,8 @@ describe("versão e distribuição (arquivos reais do repositório)", () => {
   });
 
   it("lê a versão do [package] e do bloco mariela-pdv, não de dependências", () => {
-    expect(versaoDoCargoToml(ARQUIVOS.cargoToml)).toBe("0.1.2");
-    expect(versaoDoCargoLock(ARQUIVOS.cargoLock)).toBe("0.1.2");
+    expect(versaoDoCargoToml(ARQUIVOS.cargoToml)).toBe("0.1.3");
+    expect(versaoDoCargoLock(ARQUIVOS.cargoLock)).toBe("0.1.3");
   });
 
   it("MSI, 'all' ou installMode diferente reprovam", () => {
@@ -63,7 +63,7 @@ describe("versão e distribuição (arquivos reais do repositório)", () => {
     };
     for (const targets of ["all", ["nsis", "msi"], ["msi"]]) {
       const alterado = JSON.stringify({ ...conf, bundle: { ...conf.bundle, targets } });
-      expect(problemasDaRelease("v0.1.2", { ...ARQUIVOS, tauriConf: alterado })).toEqual([
+      expect(problemasDaRelease("v0.1.3", { ...ARQUIVOS, tauriConf: alterado })).toEqual([
         'bundle.targets precisa ser exatamente ["nsis"] (um único instalador, sem MSI).',
       ]);
     }
@@ -71,7 +71,7 @@ describe("versão e distribuição (arquivos reais do repositório)", () => {
       ...conf,
       bundle: { ...conf.bundle, windows: { nsis: { installMode: "perMachine" } } },
     });
-    expect(problemasDaRelease("v0.1.2", { ...ARQUIVOS, tauriConf: porMaquina })).toEqual([
+    expect(problemasDaRelease("v0.1.3", { ...ARQUIVOS, tauriConf: porMaquina })).toEqual([
       'bundle.windows.nsis.installMode precisa ser "currentUser".',
     ]);
   });
