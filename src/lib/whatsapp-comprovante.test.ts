@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { montarModeloComprovante, type ModeloComprovante } from "@/lib/comprovante";
 import type { PdvClienteComprovante, PdvVendaCriada } from "@/types/venda";
 import {
+  MENSAGEM_COMPROVANTE_WHATSAPP,
   montarLinkWhatsappComprovante,
   montarMensagemComprovante,
   normalizarTelefoneWhatsapp,
@@ -151,26 +152,35 @@ describe("normalização do telefone (regra brasileira)", () => {
   });
 });
 
-describe("mensagem", () => {
-  it("contém loja, número da venda e valor — exatamente no padrão aprovado", () => {
-    const msg = montarMensagemComprovante(modelo())!;
-    expect(msg).toBe(
-      [
-        "Olá! Aqui é da MARIELA — Moda Feminina.",
-        "",
-        `Segue o comprovante da sua compra nº 000001, no valor de ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(638.9)}.`,
-        "",
-        "Vou anexar o PDF do comprovante nesta conversa.",
-        "",
-        "Obrigada pela preferência!",
-      ].join("\n"),
-    );
-    expect(msg).toMatch(/R\$\s*638,90/);
+/** G.7 — texto aprovado pela usuária, escrito aqui de forma independente da constante. */
+const TEXTO_APROVADO =
+  "Que alegria ter você como nossa cliente! \u{1F49C}\n" +
+  "\n" +
+  "Muito obrigada por escolher a Mariela e fazer parte da nossa história. Seu comprovante está aqui, preparado com carinho!\n" +
+  "\n" +
+  "Sempre que precisar, estaremos à disposição. \u{1F970}\n" +
+  "\n" +
+  "Com carinho,\n" +
+  "Mariela Moda Feminina \u{1F49C}";
+
+describe("mensagem oficial (G.7)", () => {
+  it("é idêntica ao texto aprovado, caractere por caractere", () => {
+    const msg = montarMensagemComprovante();
+    expect(msg).toBe(TEXTO_APROVADO);
+    expect(MENSAGEM_COMPROVANTE_WHATSAPP).toBe(TEXTO_APROVADO);
+    expect(Array.from(msg)).toEqual(Array.from(TEXTO_APROVADO));
+    expect(msg.split("\n")).toHaveLength(8);
+    expect(msg.startsWith("Que alegria")).toBe(true);
+    expect(msg.endsWith("Mariela Moda Feminina 💜")).toBe(true);
   });
 
-  it("não contém nome, telefone, código do cliente, itens, parcelas ou saldo", () => {
-    const msg = montarMensagemComprovante(modelo())!;
+  it("não contém número, código, valor, nome, telefone, produtos, parcelas ou saldo da venda", () => {
+    const msg = montarMensagemComprovante().toLowerCase();
     for (const proibido of [
+      "000001",
+      "VENDA-TESTE-0001",
+      "R$",
+      "638",
       "Cliente Fictícia",
       "Fictícia",
       "98812",
@@ -183,25 +193,22 @@ describe("mensagem", () => {
       "PIX",
       "parcela",
       "saldo",
+      "nº",
     ]) {
-      expect(msg.toLowerCase(), proibido).not.toContain(proibido.toLowerCase());
+      expect(msg, proibido).not.toContain(proibido.toLowerCase());
     }
   });
 
-  it("venda sem número usa o código", () => {
-    expect(montarMensagemComprovante(modelo({ numero: undefined }))).toContain(
-      "compra nº VENDA-TESTE-0001,",
+  it("é a mesma para qualquer venda (não depende do modelo)", () => {
+    const a = montarLinkWhatsappComprovante(modelo());
+    const b = montarLinkWhatsappComprovante(
+      modelo({ id: "v9", numero: "000999", codigo: "VENDA-9", valorFinal: 10 }),
     );
-    expect(montarMensagemComprovante(modelo({ numero: "  " }))).toContain(
-      "compra nº VENDA-TESTE-0001,",
-    );
-  });
-
-  it("sem número e sem código: nenhuma mensagem", () => {
-    const m = modelo();
-    expect(
-      montarMensagemComprovante({ ...m, venda: { ...m.venda, numero: null, codigo: "" } }),
-    ).toBe(null);
+    expect(a.valido && b.valido).toBe(true);
+    if (!a.valido || !b.valido) return;
+    expect(a.mensagem).toBe(TEXTO_APROVADO);
+    expect(b.mensagem).toBe(TEXTO_APROVADO);
+    expect(a.url).toBe(b.url);
   });
 });
 
@@ -217,20 +224,43 @@ describe("link wa.me", () => {
     expect(decodeURIComponent(texto)).toBe(r.mensagem);
   });
 
-  it("acentos, travessão, R$, quebras de linha, &, ? e # ficam codificados", () => {
-    const m = modelo({ numero: "A&B?C#D" });
-    const r = montarLinkWhatsappComprovante(m);
+  it("emojis, acentos e quebras de linha ficam codificados e voltam idênticos", () => {
+    const r = montarLinkWhatsappComprovante(modelo());
     expect(r.valido).toBe(true);
     if (!r.valido) return;
     const texto = r.url.split("?text=")[1]!;
-    // Um único "?" (o do parâmetro) e nenhum caractere especial cru no texto.
+    // Um único "?" (o do parâmetro) e nenhum caractere cru que quebre a URL.
     expect(r.url.split("?")).toHaveLength(2);
-    expect(texto).not.toMatch(/[\s&?#$—áéí\n]/);
-    for (const trecho of ["%C3%A1", "%E2%80%94", "R%24", "%0A%0A", "%26", "%3F", "%23", "%C3%A9"]) {
+    expect(texto).not.toMatch(/[\s&?#,àáâãéêíóôõúç\n]/);
+    expect(/[\u{1F000}-\u{1FFFF}]/u.test(texto)).toBe(false);
+    for (const trecho of [
+      "%F0%9F%92%9C", // 💜
+      "%F0%9F%A5%B0", // 🥰
+      "%C3%AA", // ê (você)
+      "%C3%B3", // ó (história)
+      "%C3%A1", // á (está)
+      "%C3%A0", // à (à disposição)
+      "%0A%0A", // linha em branco entre parágrafos
+      "Com%20carinho%2C%0AMariela", // quebra simples da assinatura
+    ]) {
       expect(texto, trecho).toContain(trecho);
     }
-    expect(decodeURIComponent(texto)).toBe(r.mensagem);
-    expect(r.mensagem).toContain("nº A&B?C#D,");
+    // Dois 💜 e um 🥰 — os pares substitutos não se partem.
+    expect(texto.split("%F0%9F%92%9C")).toHaveLength(3);
+    expect(texto.split("%F0%9F%A5%B0")).toHaveLength(2);
+    expect(decodeURIComponent(texto)).toBe(TEXTO_APROVADO);
+  });
+
+  it("link válido mesmo sem número e sem código da venda", () => {
+    const m = modelo();
+    const r = montarLinkWhatsappComprovante({
+      ...m,
+      venda: { ...m.venda, numero: null, codigo: "" },
+    });
+    expect(r.valido).toBe(true);
+    if (!r.valido) return;
+    expect(r.url.startsWith("https://wa.me/5511988124410?text=")).toBe(true);
+    expect(r.mensagem).toBe(TEXTO_APROVADO);
   });
 
   it("cliente não identificado (consumidor final) é recusado", () => {
@@ -259,15 +289,6 @@ describe("link wa.me", () => {
     const r = montarLinkWhatsappComprovante(comTelefone("(20) 98812-4410"));
     expect(r.valido).toBe(false);
     expect(!r.valido && r.motivo).toMatch(/DDD/);
-  });
-
-  it("venda sem número e sem código é recusada", () => {
-    const m = modelo();
-    const r = montarLinkWhatsappComprovante({
-      ...m,
-      venda: { ...m.venda, numero: null, codigo: "" },
-    });
-    expect(r.valido).toBe(false);
   });
 
   it("modelo ausente é recusado", () => {

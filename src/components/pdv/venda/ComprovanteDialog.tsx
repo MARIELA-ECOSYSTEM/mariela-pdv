@@ -92,6 +92,10 @@ export function ComprovanteDialog({
   const [erroWhatsapp, setErroWhatsapp] = useState<{ vendaId: string; mensagem: string } | null>(
     null,
   );
+  // G.7 — "conversa aberta" (NUNCA "enviado"): o PDV não sabe se algo foi enviado.
+  const [conversaAberta, setConversaAberta] = useState<{ vendaId: string; hora: string } | null>(
+    null,
+  );
   const [abrindoWhatsapp, setAbrindoWhatsapp] = useState(false);
   const abrindoRef = useRef(false);
 
@@ -103,7 +107,10 @@ export function ComprovanteDialog({
     const vendaId = modelo.venda.id;
     try {
       await abrirConversaWhatsapp(linkWhatsapp.url);
+      const hora = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      setConversaAberta({ vendaId, hora });
     } catch (error) {
+      setConversaAberta(null);
       const mensagem =
         error instanceof Error && error.message ? error.message : MENSAGEM_FALHA_WHATSAPP;
       setErroWhatsapp({ vendaId, mensagem });
@@ -115,6 +122,8 @@ export function ComprovanteDialog({
 
   const erroWhatsappAtual =
     erroWhatsapp && erroWhatsapp.vendaId === modelo.venda.id ? erroWhatsapp.mensagem : null;
+  const conversaAbertaAtual =
+    conversaAberta && conversaAberta.vendaId === modelo.venda.id ? conversaAberta.hora : null;
 
   return (
     <Dialog open={aberto} onOpenChange={(v) => !v && onFechar()}>
@@ -160,12 +169,12 @@ export function ComprovanteDialog({
             <Button
               variant="secondary"
               disabled={!linkWhatsapp.valido || abrindoWhatsapp}
-              title={linkWhatsapp.valido ? "Abrir conversa no WhatsApp" : linkWhatsapp.motivo}
+              title={linkWhatsapp.valido ? undefined : linkWhatsapp.motivo}
               onClick={abrirWhatsapp}
               data-comprovante="acao-whatsapp"
             >
               <MessageCircle className="size-4" />
-              WhatsApp
+              Abrir conversa no WhatsApp
             </Button>
             <Button variant="outline" onClick={onFechar} data-comprovante="acao-fechar">
               <X className="size-4" />
@@ -196,20 +205,31 @@ export function ComprovanteDialog({
           </div>
         )}
 
+        {conversaAbertaAtual && !erroWhatsappAtual && (
+          <div
+            role="status"
+            className="flex items-center gap-2 border-b border-border bg-primary/10 px-6 py-2 text-sm text-foreground"
+            data-comprovante="whatsapp-aberto"
+          >
+            <MessageCircle className="size-4 shrink-0" />
+            Conversa aberta no WhatsApp às {conversaAbertaAtual}. Anexe o PDF do comprovante e envie
+            pelo WhatsApp.
+          </div>
+        )}
+
         <div
-          className="flex items-center gap-2 border-b border-border bg-card px-6 py-2 text-xs text-muted-foreground"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-card px-6 py-2 text-xs text-muted-foreground"
           data-comprovante="whatsapp-info"
         >
           <Info className="size-3.5 shrink-0" />
-          {linkWhatsapp.valido ? (
-            <span data-comprovante="whatsapp-orientacao">
-              Salve o PDF em Imprimir / PDF e anexe-o manualmente na conversa.
-            </span>
-          ) : (
+          {!linkWhatsapp.valido && (
             <span data-comprovante="whatsapp-motivo">
-              WhatsApp indisponível: {linkWhatsapp.motivo}
+              Envio direto pelo WhatsApp indisponível: {linkWhatsapp.motivo}
             </span>
           )}
+          <span data-comprovante="orientacao-manual">
+            Você pode salvar o comprovante em PDF e compartilhar manualmente.
+          </span>
         </div>
 
         <div

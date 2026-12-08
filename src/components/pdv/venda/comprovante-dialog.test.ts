@@ -154,12 +154,17 @@ describe("abrir e fechar o comprovante", () => {
     expect(cb.onNovaVenda).not.toHaveBeenCalled();
   });
 
-  it("G.4/G.5: impressão ativa; consumidor final → WhatsApp desabilitado com motivo", () => {
+  it("G.4/G.7: impressão ativa; consumidor final → WhatsApp desabilitado, motivo e PDF manual", () => {
     montarVendaDialog(tentativaConcluida());
     clicar(sel("abrir"));
     expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
     expect((sel("acao-whatsapp") as HTMLButtonElement).disabled).toBe(true);
-    expect(texto("whatsapp-motivo")).toBe("WhatsApp indisponível: Venda sem cliente identificado.");
+    expect(texto("whatsapp-motivo")).toBe(
+      "Envio direto pelo WhatsApp indisponível: Venda sem cliente identificado.",
+    );
+    expect(texto("orientacao-manual")).toBe(
+      "Você pode salvar o comprovante em PDF e compartilhar manualmente.",
+    );
   });
 
   it("modelo indisponível: sem botão, aviso discreto e a venda continua concluída", () => {
@@ -340,7 +345,16 @@ describe("conteúdo do comprovante (somente o registrado)", () => {
   });
 });
 
-describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
+/** G.7 — mensagem oficial (cópia independente da constante, para comparar). */
+const TEXTO_APROVADO =
+  "Que alegria ter você como nossa cliente! 💜\n\nMuito obrigada por escolher a Mariela e fazer parte da nossa história. Seu comprovante está aqui, preparado com carinho!\n\nSempre que precisar, estaremos à disposição. 🥰\n\nCom carinho,\nMariela Moda Feminina 💜";
+
+const ORIENTACAO_MANUAL = "Você pode salvar o comprovante em PDF e compartilhar manualmente.";
+
+/** Nenhum texto do comprovante pode afirmar envio ou entrega. */
+const AFIRMA_ENVIO = /enviad[oa]|entregue|foi enviado|mensagem enviada|comprovante enviado/i;
+
+describe("G.5/G.7 — WhatsApp (abertura manual, sem envio)", () => {
   const ANA = { id: "c1", codigo: "CLI-0001", nome: "Ana Souza", telefone: "(83) 99999-1234" };
 
   function comCliente(extra: Partial<PdvVendaTentativa> = {}, cliente = ANA) {
@@ -357,24 +371,28 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     await act(async () => (el as HTMLElement).click());
   };
   const urlAberta = (i = 0) => whatsapp.abrir.mock.calls[i]?.[0] as string;
+  const textoDialogo = () => sel("dialogo")?.textContent?.replace(/\s+/g, " ") ?? "";
 
-  it("telefone válido: botão habilitado e orientação de anexo manual", () => {
+  it("telefone válido: 'Abrir conversa no WhatsApp' habilitado e PDF manual visível", () => {
     montarVendaDialog(comCliente());
     clicar(sel("abrir"));
     expect(botao().disabled).toBe(false);
-    expect(texto("whatsapp-orientacao")).toBe(
-      "Salve o PDF em Imprimir / PDF e anexe-o manualmente na conversa.",
-    );
+    expect(botao().textContent?.trim()).toBe("Abrir conversa no WhatsApp");
+    expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
     expect(sel("whatsapp-motivo")).toBeNull();
+    expect(sel("whatsapp-aberto")).toBeNull(); // nada foi aberto ainda
   });
 
-  it("sem telefone ou com telefone inválido: desabilitado, com motivo legível", () => {
+  it("sem telefone ou com telefone inválido: desabilitado, motivo legível e PDF manual", () => {
     montarVendaDialog(comCliente({}, { ...ANA, telefone: "" }));
     clicar(sel("abrir"));
     expect(botao().disabled).toBe(true);
     expect(texto("whatsapp-motivo")).toBe(
-      "WhatsApp indisponível: Cliente sem telefone cadastrado.",
+      "Envio direto pelo WhatsApp indisponível: Cliente sem telefone cadastrado.",
     );
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
+    expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
     clicar(sel("acao-fechar"));
 
     montarVendaDialog(
@@ -383,7 +401,8 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     clicar(sel("abrir"));
     expect(botao().disabled).toBe(true);
     expect(texto("whatsapp-motivo")).toContain("DDD");
-    expect(sel("whatsapp-orientacao")).toBeNull();
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
+    expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("cliente da cópia diferente do da venda: desabilitado", () => {
@@ -396,6 +415,7 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     clicar(sel("abrir"));
     expect(botao().disabled).toBe(true);
     expect(sel("whatsapp-motivo")).not.toBeNull();
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
   });
 
   it("nada abre sozinho: montar, abrir o comprovante e trocar A4/Cupom não chamam a abertura", () => {
@@ -425,9 +445,37 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     const url = urlAberta();
     expect(url.startsWith("https://wa.me/5583999991234?text=")).toBe(true);
     const msg = decodeURIComponent(url.split("?text=")[1]!);
-    expect(msg).toContain("compra nº 000010,");
-    expect(msg).toMatch(/R\$\s*100,00/);
+    expect(msg).toBe(TEXTO_APROVADO);
     expect(msg).not.toContain("Ana");
+    expect(msg).not.toContain("000010");
+  });
+
+  it("conversa aberta: informa a abertura e orienta anexar e enviar — nunca afirma envio", async () => {
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    expect(textoDialogo()).not.toMatch(AFIRMA_ENVIO);
+
+    await clicarAsync(botao());
+    const status = sel("whatsapp-aberto");
+    expect(status?.getAttribute("role")).toBe("status");
+    expect(texto("whatsapp-aberto")).toMatch(
+      /^Conversa aberta no WhatsApp às \d{2}:\d{2}\. Anexe o PDF do comprovante e envie pelo WhatsApp\.$/,
+    );
+    expect(textoDialogo()).not.toMatch(AFIRMA_ENVIO);
+    // O caminho manual continua lá.
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
+    expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("reabrir a conversa só por novo clique explícito (uma abertura por clique)", async () => {
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    expect(whatsapp.abrir).toHaveBeenCalledTimes(1);
+    expect(botao().disabled).toBe(false);
+    await clicarAsync(botao());
+    expect(whatsapp.abrir).toHaveBeenCalledTimes(2);
+    expect(urlAberta(1)).toBe(urlAberta(0));
   });
 
   it("troca A4/Cupom não altera o link", async () => {
@@ -449,6 +497,22 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     expect(texto("erro-whatsapp")).toBe("Não foi possível abrir o WhatsApp.");
     expect(sel("documento")).not.toBeNull();
     expect(botao().disabled).toBe(false);
+    // Falha: sem "conversa aberta", e o PDF manual segue disponível.
+    expect(sel("whatsapp-aberto")).toBeNull();
+    expect(texto("orientacao-manual")).toBe(ORIENTACAO_MANUAL);
+    expect((sel("acao-imprimir") as HTMLButtonElement).disabled).toBe(false);
+    expect(textoDialogo()).not.toMatch(AFIRMA_ENVIO);
+  });
+
+  it("falha depois de uma abertura bem-sucedida: o aviso de 'conversa aberta' sai", async () => {
+    montarVendaDialog(comCliente());
+    clicar(sel("abrir"));
+    await clicarAsync(botao());
+    expect(sel("whatsapp-aberto")).not.toBeNull();
+    whatsapp.abrir.mockRejectedValueOnce(new Error("Não foi possível abrir o WhatsApp."));
+    await clicarAsync(botao());
+    expect(sel("whatsapp-aberto")).toBeNull();
+    expect(sel("erro-whatsapp")).not.toBeNull();
   });
 
   it("nova venda não herda telefone, link nem erro da anterior", async () => {
@@ -480,9 +544,10 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     const url = urlAberta(1);
     expect(url.startsWith("https://wa.me/5521984556612?text=")).toBe(true);
     expect(url).not.toContain("5583999991234");
-    expect(decodeURIComponent(url)).toContain("nº 000011,");
+    // A venda 2 abriu: o aviso é dela.
+    expect(sel("whatsapp-aberto")).not.toBeNull();
 
-    // E uma venda seguinte SEM cliente não reaproveita o telefone anterior.
+    // E uma venda seguinte SEM cliente não reaproveita o telefone nem o aviso anterior.
     montarVendaDialog(null);
     montarVendaDialog(
       tentativaConcluida({
@@ -492,6 +557,8 @@ describe("G.5 — WhatsApp (abertura manual, sem envio)", () => {
     );
     clicar(sel("abrir"));
     expect(botao().disabled).toBe(true);
+    expect(sel("whatsapp-aberto")).toBeNull();
+    expect(sel("erro-whatsapp")).toBeNull();
   });
 
   it("nenhuma requisição: usar o WhatsApp não chama fetch nem a finalização", async () => {

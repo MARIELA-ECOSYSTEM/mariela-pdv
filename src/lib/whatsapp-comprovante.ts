@@ -4,13 +4,13 @@
  * Funções puras: montam o telefone, a mensagem e o link; nunca abrem nada
  * (quem abre é `services/whatsapp/abrir-conversa.ts`, só no clique). O link só
  * abre a conversa com o texto pré-preenchido: a vendedora anexa o PDF e decide
- * se envia. Nada é enviado pelo PDV.
+ * se envia. Nada é enviado pelo PDV. A validação do telefone é só de formato:
+ * não há como confirmar, sem custo, que o número tem conta no WhatsApp.
  *
  * Fonte ÚNICA do telefone: `modelo.cliente.telefone`, que `montarModeloComprovante`
  * só preenche quando a cópia do cliente é da MESMA cliente da venda (`clienteId`).
  */
 import type { ModeloComprovante } from "@/lib/comprovante";
-import { formatMoeda } from "@/lib/format";
 
 /**
  * Regras do telefone (só Brasil, sem heurísticas) — cópia local da regra do
@@ -83,18 +83,23 @@ export function normalizarTelefoneWhatsapp(telefone: string | null | undefined):
 }
 
 /**
- * Mensagem padrão (aprovada na G.5). Só loja, número da venda e total — nada
- * do cliente, itens, parcelas ou saldo. `null` sem número E sem código.
+ * G.7 — mensagem oficial da Mariela (aprovada pela usuária), fixa: sem número,
+ * código, valor, nome, telefone, produtos, parcelas ou saldo. Quem identifica a
+ * venda é o PDF, anexado manualmente pela vendedora.
  */
-export function montarMensagemComprovante(modelo: ModeloComprovante): string | null {
-  const identificacao = modelo.venda.numero?.trim() || modelo.venda.codigo?.trim();
-  if (!identificacao || !Number.isFinite(modelo.totais.valorFinal)) return null;
-  return [
-    `Olá! Aqui é da ${modelo.loja.marca} — ${modelo.loja.subtitulo}.`,
-    `Segue o comprovante da sua compra nº ${identificacao}, no valor de ${formatMoeda(modelo.totais.valorFinal)}.`,
-    "Vou anexar o PDF do comprovante nesta conversa.",
-    "Obrigada pela preferência!",
-  ].join("\n\n");
+export const MENSAGEM_COMPROVANTE_WHATSAPP = [
+  "Que alegria ter você como nossa cliente! 💜",
+  "",
+  "Muito obrigada por escolher a Mariela e fazer parte da nossa história. Seu comprovante está aqui, preparado com carinho!",
+  "",
+  "Sempre que precisar, estaremos à disposição. 🥰",
+  "",
+  "Com carinho,",
+  "Mariela Moda Feminina 💜",
+].join("\n");
+
+export function montarMensagemComprovante(): string {
+  return MENSAGEM_COMPROVANTE_WHATSAPP;
 }
 
 export type LinkWhatsappComprovante =
@@ -112,9 +117,7 @@ export function montarLinkWhatsappComprovante(
   const telefone = normalizarTelefoneWhatsapp(modelo.cliente.telefone);
   if (!telefone.valido) return telefone;
 
-  const mensagem = montarMensagemComprovante(modelo);
-  if (!mensagem) return { valido: false, motivo: "A venda não tem número para a mensagem." };
-
+  const mensagem = montarMensagemComprovante();
   const url = `${PREFIXO_WA_ME}${telefone.numero}?text=${encodeURIComponent(mensagem)}`;
   if (!url.startsWith(PREFIXO_WA_ME))
     return { valido: false, motivo: "Link de WhatsApp inválido." };
