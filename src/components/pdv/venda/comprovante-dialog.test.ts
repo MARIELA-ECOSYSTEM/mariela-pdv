@@ -87,7 +87,7 @@ function venda(extra: Partial<PdvVendaCriada> = {}): PdvVendaCriada {
     valorFinal: 100,
     valorPago: 100,
     valorPendente: 0,
-    pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1, modalidade: null }],
+    pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1 }],
     parcelas: [],
     ...extra,
   };
@@ -444,15 +444,15 @@ describe("conteúdo do comprovante (somente o registrado)", () => {
     documento(
       venda({
         pagamentos: [
-          { forma: "Dinheiro", valor: 40, parcelas: 1, modalidade: null },
-          { forma: "Cartão de Crédito", valor: 60, parcelas: 3, modalidade: "credito" },
+          { forma: "DINHEIRO", valor: 40, parcelas: 1 },
+          { forma: "CARTAO_DE_CREDITO", valor: 60, parcelas: 3 },
         ],
       }),
     );
     const linhas = selTodos("pagamento").map((e) => e.textContent?.replace(/\s+/g, " "));
     expect(linhas).toHaveLength(2);
     expect(linhas[0]).toMatch(/Dinheiro\s*R\$\s*40,00/);
-    expect(linhas[1]).toMatch(/Cartão de Crédito · 3x\s*R\$\s*60,00/);
+    expect(linhas[1]).toMatch(/Cartão de crédito · 3x\s*R\$\s*60,00/);
     expect(texto("valor-pago")).toMatch(/R\$\s*100,00/);
   });
 
@@ -463,7 +463,7 @@ describe("conteúdo do comprovante (somente o registrado)", () => {
         clienteNome: "Ana Souza",
         valorPago: 40,
         valorPendente: 60,
-        pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1, modalidade: null }],
+        pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1 }],
         parcelas: [
           { numero: 1, total: 2, valor: 30, vencimento: "2027-01-04T15:00:00.000Z" },
           { numero: 2, total: 2, valor: 30, vencimento: "2027-02-03T15:00:00.000Z" },

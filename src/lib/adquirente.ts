@@ -45,26 +45,6 @@ export function ajustarParcelas(
   return permitidas[0];
 }
 
-/**
- * Tarifa em R$ conforme a configuração. Retorna null quando a configuração não
- * informa tarifa — nesse caso a interface não deve exibir valor nenhum.
- */
-export function tarifaConfigurada(
-  adquirente: PdvAdquirente | undefined,
-  modalidade: PdvModalidadeCartao,
-  valor: number,
-  parcelas?: number | undefined,
-): number | null {
-  if (!adquirente || !Number.isFinite(valor) || valor <= 0) return null;
-  const percentual =
-    modalidade === "debito"
-      ? adquirente.modalidades.debito?.tarifaPercentual
-      : adquirente.modalidades.credito?.opcoes.find((o) => o.parcelas === (parcelas ?? 1))
-          ?.tarifaPercentual;
-  if (percentual == null || !Number.isFinite(percentual)) return null;
-  return arredondarCentavos((valor * percentual) / 100);
-}
-
 /** Valor de cada parcela apenas para apresentação ao operador. */
 export function valorParcela(valor: number, parcelas: number | undefined): number {
   const n = Math.max(1, Math.floor(parcelas ?? 1));

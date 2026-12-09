@@ -56,10 +56,10 @@ Veja `.env.example`.
 - `VITE_PDV_DATA_SOURCE` — `mock` (padrão) ou `api`. Não há fallback silencioso
   para mock quando `api` está configurado.
 
-| Ambiente | Comando | Configuração |
-| --- | --- | --- |
-| Desenvolvimento | `bun run dev` | `.env.development` (versionado): mock, sem backend |
-| Homologação local | `bun run dev:homolog` | API do backend local `http://127.0.0.1:3100`, só para esse comando |
+| Ambiente           | Comando               | Configuração                                                                                        |
+| ------------------ | --------------------- | --------------------------------------------------------------------------------------------------- |
+| Desenvolvimento    | `bun run dev`         | `.env.development` (versionado): mock, sem backend                                                  |
+| Homologação local  | `bun run dev:homolog` | API do backend local `http://127.0.0.1:3100`, só para esse comando                                  |
 | Produção (desktop) | `bun run tauri:build` | `.env.production.local` (fora do Git); o build é bloqueado se a configuração faltar ou for insegura |
 
 Não coloque a URL de produção em `.env.local` (vale em todos os modos) e não
@@ -67,21 +67,32 @@ compartilhe arquivos `.env*.local`.
 
 ### Endpoints reais preparados
 
-| Área | Endpoint |
-| --- | --- |
-| Auth | `POST /api/v1/pdv/auth/login` |
-| Auth | `POST /api/v1/pdv/auth/refresh` (interno ao PdvApiClient) |
-| Auth | `POST /api/v1/pdv/auth/logout` |
-| Auth | `GET /api/v1/pdv/auth/me` |
-| Caixa | `GET /api/v1/pdv/caixa/atual` |
-| Caixa | `POST /api/v1/pdv/caixa/abertura` |
-| Produtos | `GET /api/v1/pdv/produtos` |
-| Produtos | `GET /api/v1/pdv/produtos/:id` |
-| Clientes | `GET /api/v1/pdv/clientes` (envelope `{ data, meta }`) |
-| Vendas | `POST /api/v1/pdv/vendas` |
+| Área       | Endpoint                                                       |
+| ---------- | -------------------------------------------------------------- |
+| Auth       | `POST /api/v1/pdv/auth/login`                                  |
+| Auth       | `POST /api/v1/pdv/auth/refresh` (interno ao PdvApiClient)      |
+| Auth       | `POST /api/v1/pdv/auth/logout`                                 |
+| Auth       | `GET /api/v1/pdv/auth/me`                                      |
+| Caixa      | `GET /api/v1/pdv/caixa/atual`                                  |
+| Caixa      | `POST /api/v1/pdv/caixa/abertura`                              |
+| Produtos   | `GET /api/v1/pdv/produtos`                                     |
+| Produtos   | `GET /api/v1/pdv/produtos/:id`                                 |
+| Clientes   | `GET /api/v1/pdv/clientes` (envelope `{ data, meta }`)         |
+| Pagamentos | `GET /api/v1/pdv/pagamentos/formas` (lista fechada de códigos) |
+| Pagamentos | `GET /api/v1/pdv/pagamentos/adquirentes` (ativas, com tarifas) |
+| Vendas     | `POST /api/v1/pdv/vendas`                                      |
 
 Não existem (e não devem ser usados): `GET /api/v1/pdv/produtos/:id/variantes`,
 `POST /api/v1/pdv/clientes`, `GET /api/v1/pdv/vendas/minhas`.
+
+### Formas de pagamento (v0.1.4)
+
+Lista fechada, igual à do Backend desde a Fase 5.1: `DINHEIRO`, `PIX`,
+`CARTAO_DE_DEBITO`, `CARTAO_DE_CREDITO` e `FIADO`. As linhas da venda somam
+exatamente o total; o saldo que a cliente fica devendo é a linha `FIADO`
+(no máximo uma, com cliente, de 1 a 12 parcelas em `parcelas`). Não existem
+`modalidade` nem `totalParcelas`. Detalhes em
+[`docs/formas-pagamento.md`](docs/formas-pagamento.md).
 
 ### Idempotência
 

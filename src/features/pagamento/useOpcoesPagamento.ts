@@ -1,8 +1,8 @@
 /**
  * Formas de pagamento e adquirentes REAIS para a tela de pagamento, vindas da
  * porta de dados (GET /pdv/pagamentos/formas e /pdv/pagamentos/adquirentes).
- * Sem lista fixa e sem fallback: se a API falhar, a tela mostra o erro e a
- * opção de tentar de novo.
+ * As formas são a lista fechada do Backend (códigos); sem fallback: se a API
+ * falhar, a tela mostra o erro e a opção de tentar de novo.
  *
  * As duas listas são independentes: falha nas adquirentes não impede vender em
  * dinheiro/PIX, e vice-versa.
@@ -12,6 +12,7 @@ import { pdvDataSource } from "@/services/pdv-data-source";
 import type { PdvPagamentosPort } from "@/services/ports";
 import type { PdvAdquirente } from "@/types/adquirente";
 import type { RequestState } from "@/types/api";
+import type { PdvFormaPagamento } from "@/types/pagamento";
 
 export interface ListaCarregada<T> {
   estado: RequestState;
@@ -19,7 +20,7 @@ export interface ListaCarregada<T> {
 }
 
 export interface OpcoesPagamento {
-  formas: ListaCarregada<string>;
+  formas: ListaCarregada<PdvFormaPagamento>;
   adquirentes: ListaCarregada<PdvAdquirente>;
 }
 

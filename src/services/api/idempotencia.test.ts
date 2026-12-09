@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
 import { _resetRefreshState } from "./client";
 import { vendasApi } from "./vendas.api";
+import type { PdvVendaPayload } from "@/types/venda";
 
 beforeEach(() => {
   localStorage.clear();
@@ -12,7 +13,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /api/v1/pdv/vendas", () => {
-  const payload = {
+  const payload: PdvVendaPayload = {
     itens: [{ produtoId: "p1", varianteId: "p1-preto", tamanhoId: "p1-preto-m", quantidade: 1 }],
     pagamentos: [{ forma: "PIX", valor: 100 }],
   };

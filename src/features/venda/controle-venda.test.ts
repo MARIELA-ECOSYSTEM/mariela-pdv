@@ -93,7 +93,10 @@ function criarBackendSimulado() {
 
 const RESUMO: ResumoVenda = { itens: [], total: 89.9 };
 
-function payload(quantidade = 1, pagamentos = [{ forma: "PIX", valor: 89.9 }]): PdvVendaPayload {
+function payload(
+  quantidade = 1,
+  pagamentos: PdvVendaPayload["pagamentos"] = [{ forma: "PIX", valor: 89.9 }],
+): PdvVendaPayload {
   return {
     itens: [{ produtoId: "p1", varianteId: "v1", tamanhoId: "t1", quantidade }],
     pagamentos,
@@ -345,12 +348,12 @@ describe("timeout do POST /pdv/vendas", () => {
 describe("payload enviado ao backend com dinheiro e troco", () => {
   it("dinheiro R$ 100 numa venda de R$ 89,90: envia R$ 89,90, sem troco, com a idempotencyKey", async () => {
     const controle = novoControle();
-    const { pagamentos } = montarPagamentosParaEnvio([{ forma: "Dinheiro", valor: 100 }], 89.9);
+    const pagamentos = montarPagamentosParaEnvio([{ forma: "DINHEIRO", valor: 100 }], 89.9);
 
     await controle.finalizar(payload(1, pagamentos), RESUMO);
 
     const corpo = backend.corpos[0]!;
-    expect(corpo.pagamentos).toEqual([{ forma: "Dinheiro", valor: 89.9 }]);
+    expect(corpo.pagamentos).toEqual([{ forma: "DINHEIRO", valor: 89.9 }]);
     expect(corpo["troco"]).toBeUndefined();
     expect(corpo.idempotencyKey).toBe("chave-1");
     expect(controle.tentativa?.estado).toBe("concluida");
@@ -358,11 +361,18 @@ describe("payload enviado ao backend com dinheiro e troco", () => {
 });
 
 describe("payload com cartão (Fase B) sobre a idempotência da Fase A", () => {
-  it("crédito com adquirente real: modalidade, adquirenteId e parcelas vão no corpo; retry reaproveita a chave", async () => {
+  it("crédito com adquirente real: código, adquirenteId e parcelas vão no corpo (sem modalidade); retry reaproveita a chave", async () => {
     const controle = novoControle();
     backend.falhas.push("perde-resposta");
-    const { pagamentos } = montarPagamentosParaEnvio(
-      [{ forma: "Crédito", valor: 89.9, adquirenteId: "665f1c2e9b1d4a0012345678", parcelas: 6 }],
+    const pagamentos = montarPagamentosParaEnvio(
+      [
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: 89.9,
+          adquirenteId: "665f1c2e9b1d4a0012345678",
+          parcelas: 6,
+        },
+      ],
       89.9,
     );
 
@@ -372,18 +382,16 @@ describe("payload com cartão (Fase B) sobre a idempotência da Fase A", () => {
     expect(backend.corpos.map((c) => c.pagamentos)).toEqual([
       [
         {
-          forma: "Crédito",
+          forma: "CARTAO_DE_CREDITO",
           valor: 89.9,
-          modalidade: "credito",
           adquirenteId: "665f1c2e9b1d4a0012345678",
           parcelas: 6,
         },
       ],
       [
         {
-          forma: "Crédito",
+          forma: "CARTAO_DE_CREDITO",
           valor: 89.9,
-          modalidade: "credito",
           adquirenteId: "665f1c2e9b1d4a0012345678",
           parcelas: 6,
         },
@@ -392,6 +400,40 @@ describe("payload com cartão (Fase B) sobre a idempotência da Fase A", () => {
     expect(backend.corpos.map((c) => c.idempotencyKey)).toEqual(["chave-1", "chave-1"]);
     expect(controle.tentativa?.estado).toBe("concluida");
     expect(backend.vendas.size).toBe(1);
+  });
+});
+
+describe("Fase 5.2 — recusas 400 do Backend (formato real de ApiException.validation)", () => {
+  it.each([
+    "A soma dos pagamentos (89.90) deve ser igual ao valor final da venda (389.90). Use uma linha FIADO para o saldo que a cliente fica devendo.",
+    "Crédito em 4x não está configurado para esta adquirente.",
+    "A adquirente informada está inativa.",
+    "Cliente é obrigatório para vendas com saldo pendente (venda fiada).",
+    "FIADO deve ter de 1 a 12 parcelas.",
+  ])("mostra a mensagem específica, mantém a chave e não cria venda: %s", async (mensagem) => {
+    const fetch400 = vi.fn(async () =>
+      resposta(
+        { message: "Dados inválidos.", errors: [{ field: "pagamentos", message: mensagem }] },
+        400,
+      ),
+    );
+    vi.stubGlobal("fetch", fetch400);
+    const controle = novoControle();
+
+    await controle.finalizar(payload(), RESUMO);
+
+    expect(controle.tentativa).toMatchObject({
+      estado: "erro",
+      mensagemErro: mensagem,
+      idempotencyKey: "chave-1",
+    });
+    expect(controle.tentativa?.pendencia).toBeUndefined();
+    // Corrigir e reenviar reaproveita a MESMA chave (nunca uma segunda venda).
+    await controle.finalizar(payload(), RESUMO);
+    const chaves = fetch400.mock.calls.map(
+      (c) => JSON.parse((c as unknown as [string, RequestInit])[1].body as string).idempotencyKey,
+    );
+    expect(chaves).toEqual(["chave-1", "chave-1"]);
   });
 });
 

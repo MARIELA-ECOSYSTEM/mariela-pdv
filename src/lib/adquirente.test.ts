@@ -4,7 +4,6 @@ import {
   encontrarAdquirente,
   parcelasPermitidas,
   suportaModalidade,
-  tarifaConfigurada,
   valorParcela,
 } from "./adquirente";
 import type { PdvAdquirente } from "@/types/adquirente";
@@ -64,15 +63,5 @@ describe("valor da parcela", () => {
     expect(valorParcela(299.9, 3)).toBe(99.97);
     expect(valorParcela(300, 1)).toBe(300);
     expect(valorParcela(0, 3)).toBe(0);
-  });
-});
-
-describe("tarifa", () => {
-  it("só existe quando a configuração informa", () => {
-    expect(tarifaConfigurada(A, "credito", 300, 6)).toBe(19.5);
-    expect(tarifaConfigurada(A, "credito", 300, 2)).toBeNull();
-    expect(tarifaConfigurada(A, "debito", 300)).toBe(4.17);
-    expect(tarifaConfigurada(SEM_CREDITO, "debito", 300)).toBeNull();
-    expect(tarifaConfigurada(undefined, "debito", 300)).toBeNull();
   });
 });

@@ -1,32 +1,24 @@
 import type { PdvItemCarrinho } from "./carrinho";
 import type { PdvDesconto } from "./desconto";
+import type { CodigoFormaPagamento } from "./pagamento";
 
 /**
- * `forma` é string livre por contrato do backend — não transformar em enum
- * fechado no frontend.
- *
- * `parcelas`, `tarifa` e `valorLiquido` existem apenas no estado local: a
- * tarifa da adquirente e as regras de parcelamento são configuradas no
- * Backoffice e chegarão pela API. O frontend nunca calcula tarifa e, enquanto
- * o contrato de venda não receber esses campos, envia somente `forma` e `valor`.
+ * Linha de pagamento da tela (Fase 5.2). `forma` é um dos cinco códigos
+ * fechados (`types/pagamento.ts`) — nunca texto livre.
+ *  - DINHEIRO: `valor` é o RECEBIDO da cliente (o troco sai dele);
+ *  - CARTAO_DE_DEBITO/CREDITO: `adquirenteId` e, no crédito, `parcelas`;
+ *  - FIADO: `valor` é o saldo a receber e `parcelas` (1 a 12) o seu parcelamento.
+ * A tarifa é aplicada pelo Backend; o PDV não a calcula.
  */
 export interface PdvPagamentoLinha {
   /** Identificador local da linha (apenas UI). Não é enviado ao backend. */
   id: string;
-  forma: string;
+  forma: CodigoFormaPagamento;
   valor: number;
-  /** Quantidade de parcelas no crédito (1 quando à vista). */
+  /** Crédito: parcelas da adquirente. FIADO: 1 a 12. Demais: 1. */
   parcelas?: number | undefined;
-  /**
-   * Adquirente (maquininha) escolhida pelo operador. A lista de adquirentes é
-   * configuração do Backoffice — o frontend não mantém lista fixa.
-   */
+  /** Maquininha (só cartões) — da lista de GET /pdv/pagamentos/adquirentes. */
   adquirenteId?: string | undefined;
-
-  /** Tarifa da maquininha informada pelo backend — nunca calculada aqui. */
-  tarifa?: number | null | undefined;
-  /** Valor líquido informado pelo backend — nunca calculado aqui. */
-  valorLiquido?: number | null | undefined;
 }
 
 /**
@@ -58,11 +50,10 @@ export type PdvVendaEstado =
  * item → subtotal do item → soma = subtotal da venda → desconto da venda
  * sobre esse subtotal — `VendasService.criar`, confirmado linha a linha).
  *
- * `pagamentos` nunca inclui uma linha "Fiado": ela representa saldo NÃO
- * recebido no ato, então é excluída do array antes do envio (ver
- * `routes/index.tsx`) — o próprio `valorPendente` do backend (valorFinal
- * menos os pagamentos reais) já cobre esse saldo, e `totalParcelas` informa
- * em quantas parcelas ele deve ser dividido.
+ * `pagamentos` (Fase 5.1/5.2) espelha `PagamentoVendaPdvDto`: as linhas somam
+ * EXATAMENTE o valor final, e o saldo que a cliente fica devendo é a linha
+ * `FIADO` (no máximo uma), com as suas `parcelas`. Não existem `modalidade` nem
+ * `totalParcelas` — ver `montarPagamentosParaEnvio` (`lib/pagamento.ts`).
  */
 export interface PdvVendaPayload {
   clienteId?: string | undefined;
@@ -76,17 +67,14 @@ export interface PdvVendaPayload {
     /** Desconto sobre o preço praticado desta linha. Omitido quando zero. */
     desconto?: PdvDesconto | undefined;
   }>;
-  /** Nunca inclui a linha local "Fiado" — ver nota acima. */
   pagamentos: Array<{
-    forma: string;
+    forma: CodigoFormaPagamento;
     valor: number;
+    /** Crédito: parcelas da adquirente. FIADO: 1 a 12. Débito: 1. */
     parcelas?: number | undefined;
-    /** Só em débito/crédito — com o `adquirenteId` real (GET /pdv/pagamentos/adquirentes). */
-    modalidade?: "debito" | "credito" | undefined;
+    /** Só nos cartões — o `adquirenteId` real (GET /pdv/pagamentos/adquirentes). */
     adquirenteId?: string | undefined;
   }>;
-  /** Quantidade de parcelas para dividir o saldo pendente (Fiado), quando houver. */
-  totalParcelas?: number | undefined;
 }
 
 /** G.2 — item como REGISTRADO pelo backend (cópia gravada na venda; nunca o carrinho local). */
@@ -104,12 +92,15 @@ export interface PdvVendaItemRegistrado {
   subtotal: number;
 }
 
-/** G.2 — pagamento recebido no ato, como registrado (o Fiado nunca aparece aqui). */
+/**
+ * G.2 — pagamento recebido no ato, como registrado (o Fiado nunca aparece aqui:
+ * vira `valorPendente` e `parcelas`). `forma` é o código; em registros antigos
+ * pode vir o texto histórico (o comprovante mostra o rótulo ou esse texto).
+ */
 export interface PdvVendaPagamentoRegistrado {
   forma: string;
   valor: number;
   parcelas?: number | undefined;
-  modalidade?: "dinheiro" | "pix" | "debito" | "credito" | null | undefined;
   dataPagamento?: string | undefined;
 }
 

@@ -18,7 +18,7 @@ import { MENSAGEM_SAIDA_DESCONHECIDA, motivoBloqueioSaida } from "./protecao-sai
 
 const PAYLOAD: PdvVendaPayload = {
   itens: [{ produtoId: "p1", varianteId: "v1", tamanhoId: "t1", quantidade: 1 }],
-  pagamentos: [{ forma: "Dinheiro", valor: 10 }],
+  pagamentos: [{ forma: "DINHEIRO", valor: 10 }],
 } as PdvVendaPayload;
 const RESUMO = { itens: [], total: 10 };
 

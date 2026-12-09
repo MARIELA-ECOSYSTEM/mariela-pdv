@@ -3,7 +3,7 @@
  * autoridade ao backend: servem para o operador conferir a venda na tela.
  */
 import { arredondarCentavos, descontoEmValor, limitarDesconto } from "@/lib/desconto";
-import { calcularTroco, formaEhFiado } from "@/lib/pagamento";
+import { calcularTroco } from "@/lib/pagamento";
 import type { PdvItemCarrinho } from "@/types/carrinho";
 import type { PdvDesconto } from "@/types/desconto";
 import type { PdvPagamentoLinha } from "@/types/venda";
@@ -105,17 +105,17 @@ export function descontoVendaParaCarrinho(
 export type PdvSituacaoPagamento = "pago" | "parcial" | "pendente" | "fiado";
 
 export interface PdvPagamentoTotais {
+  /** Soma de TODAS as linhas como digitadas (inclui o FIADO e o dinheiro recebido antes do troco). */
   recebido: number;
+  /** Quanto falta para as linhas cobrirem o total. */
   pendente: number;
-  /** Troco — só existe a partir do dinheiro recebido. */
+  /** Troco — só existe a partir do DINHEIRO recebido. */
   troco: number;
   /** Valor acima do total que não é dinheiro (não vira troco). > 0 = pagamento inválido. */
   excedente: number;
-  tarifaTotal: number;
-  liquidoTotal: number;
-  /** Soma das linhas em FIADO (valor a receber depois da venda). */
+  /** Linha FIADO: valor a receber depois da venda (não é dinheiro recebido). */
   fiado: number;
-  /** Valor efetivamente pago no ato (entrada), sem as linhas em FIADO. */
+  /** Valor efetivamente pago no ato (entrada), sem o FIADO e antes do troco. */
   pagoAgora: number;
   situacao: PdvSituacaoPagamento;
 }
@@ -131,13 +131,9 @@ export function calcularTotaisPagamento(
   const recebido = arredondarCentavos(pagamentos.reduce((soma, p) => soma + (p.valor || 0), 0));
   const pendente = arredondarCentavos(Math.max(0, total - recebido));
   const { troco, excedente } = calcularTroco(pagamentos, total);
-  const tarifaTotal = arredondarCentavos(pagamentos.reduce((soma, p) => soma + (p.tarifa ?? 0), 0));
-  const liquidoTotal = arredondarCentavos(
-    pagamentos.reduce((soma, p) => soma + ((p.valorLiquido ?? p.valor) || 0), 0),
-  );
   // FIADO é cobertura da venda, mas não é dinheiro recebido no ato.
   const fiado = arredondarCentavos(
-    pagamentos.reduce((soma, p) => soma + (formaEhFiado(p.forma) ? p.valor || 0 : 0), 0),
+    pagamentos.reduce((soma, p) => soma + (p.forma === "FIADO" ? p.valor || 0 : 0), 0),
   );
   const pagoAgora = arredondarCentavos(recebido - fiado);
   const situacao: PdvSituacaoPagamento =
@@ -153,8 +149,6 @@ export function calcularTotaisPagamento(
     pendente,
     troco,
     excedente,
-    tarifaTotal,
-    liquidoTotal,
     fiado,
     pagoAgora,
     situacao,

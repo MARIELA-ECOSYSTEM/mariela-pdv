@@ -27,7 +27,7 @@ function item(overrides: Partial<PdvItemCarrinho> = {}): PdvItemCarrinho {
 }
 
 function pagamento(overrides: Partial<PdvPagamentoLinha> = {}): PdvPagamentoLinha {
-  return { id: "pg1", forma: "Dinheiro", valor: 0, ...overrides };
+  return { id: "pg1", forma: "DINHEIRO", valor: 0, ...overrides };
 }
 
 describe("desconto por item", () => {
@@ -166,8 +166,8 @@ describe("pagamentos", () => {
     const totais = calcularTotaisPagamento(
       [
         pagamento({ id: "1", forma: "PIX", valor: 100 }),
-        pagamento({ id: "2", forma: "Dinheiro", valor: 50 }),
-        pagamento({ id: "3", forma: "Crédito", valor: 50, parcelas: 3 }),
+        pagamento({ id: "2", forma: "DINHEIRO", valor: 50 }),
+        pagamento({ id: "3", forma: "CARTAO_DE_CREDITO", valor: 50, parcelas: 3 }),
       ],
       500,
     );
@@ -202,18 +202,9 @@ describe("pagamentos", () => {
     expect(totais.situacao).toBe("parcial");
   });
 
-  it("tarifa e valor líquido só entram quando o backend informar", () => {
-    const totais = calcularTotaisPagamento(
-      [pagamento({ valor: 600, parcelas: 6, tarifa: 18, valorLiquido: 582 })],
-      600,
-    );
-    expect(totais.tarifaTotal).toBe(18);
-    expect(totais.liquidoTotal).toBe(582);
-  });
-
   it("fiado separa o valor pago no ato do saldo a receber", () => {
     const totais = calcularTotaisPagamento(
-      [pagamento({ forma: "Dinheiro", valor: 100 }), pagamento({ forma: "Fiado", valor: 200 })],
+      [pagamento({ forma: "DINHEIRO", valor: 100 }), pagamento({ forma: "FIADO", valor: 200 })],
       300,
     );
     expect(totais.situacao).toBe("fiado");

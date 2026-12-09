@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { formatarDecimalBr } from "@/lib/decimal";
 import { formatMoeda } from "@/lib/format";
-import { aplicarTroco, formaEhCredito, formaEhDinheiro, formaEhFiado } from "@/lib/pagamento";
+import { aplicarTroco, rotuloDaForma } from "@/lib/pagamento";
 import { encontrarAdquirente, valorParcela } from "@/lib/adquirente";
 import { totaisDoItem, type PdvPagamentoTotais, type PdvVendaTotais } from "@/lib/venda-totais";
 import type { PdvAdquirente } from "@/types/adquirente";
@@ -233,10 +233,10 @@ export function ConferenciaDialog({
                 {pagamentos.map((p, indice) => {
                   const adquirente = encontrarAdquirente(adquirentes, p.adquirenteId);
                   const aplicado = aplicados[indice]?.valorAplicado ?? p.valor;
-                  const comTroco = formaEhDinheiro(p.forma) && aplicado < p.valor;
-                  const fiado = formaEhFiado(p.forma);
+                  const comTroco = p.forma === "DINHEIRO" && aplicado < p.valor;
+                  const fiado = p.forma === "FIADO";
                   const parcelado =
-                    (formaEhCredito(p.forma) || fiado) && !!p.parcelas && p.parcelas > 1;
+                    (p.forma === "CARTAO_DE_CREDITO" || fiado) && !!p.parcelas && p.parcelas > 1;
                   const parcelasTexto = parcelado
                     ? `${p.parcelas}x de ${formatMoeda(valorParcela(p.valor, p.parcelas))}`
                     : null;
@@ -244,7 +244,7 @@ export function ConferenciaDialog({
                     <li key={p.id} className="flex items-center justify-between gap-3 p-3">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium">
-                          {fiado ? `${p.forma} — a receber` : p.forma}
+                          {fiado ? "Fiado — a receber" : rotuloDaForma(p.forma)}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {fiado

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
 import { PdvHttpError, _resetRefreshState } from "./client";
 import { apiDataSource } from "./index";
-import { pagamentosApi } from "./pagamentos.api";
+import { MENSAGEM_FORMAS_INVALIDAS, pagamentosApi } from "./pagamentos.api";
 
 function resposta(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -47,28 +47,106 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("GET /api/v1/pdv/pagamentos/formas", () => {
-  it("chama o endpoint real com o token do PDV e devolve as formas cadastradas", async () => {
-    const fetchMock = vi.fn(async () =>
-      resposta({ data: ["Dinheiro", "PIX", "Cartão de Crédito"] }),
-    );
+/** Resposta real de `GET /pdv/pagamentos/formas` desde a Fase 5.1 (`listarFormasPagamento`). */
+const FORMAS_DA_API = [
+  {
+    codigo: "DINHEIRO",
+    rotulo: "Dinheiro",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: true,
+    gaveta: true,
+  },
+  {
+    codigo: "PIX",
+    rotulo: "PIX",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "CARTAO_DE_DEBITO",
+    rotulo: "Cartão de débito",
+    exigeAdquirente: true,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "CARTAO_DE_CREDITO",
+    rotulo: "Cartão de crédito",
+    exigeAdquirente: true,
+    parcelasMax: null,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "FIADO",
+    rotulo: "Fiado",
+    exigeAdquirente: false,
+    parcelasMax: 12,
+    troco: false,
+    gaveta: false,
+  },
+];
+
+describe("GET /api/v1/pdv/pagamentos/formas (lista fechada, Fase 5.1)", () => {
+  it("chama o endpoint real com o token do PDV e devolve os cinco objetos", async () => {
+    const fetchMock = vi.fn(async () => resposta({ data: FORMAS_DA_API }));
     vi.stubGlobal("fetch", fetchMock);
 
     const formas = await pagamentosApi.listarFormas();
 
-    expect(formas).toEqual(["Dinheiro", "PIX", "Cartão de Crédito"]);
+    expect(formas).toEqual(FORMAS_DA_API);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://backend.test/api/v1/pdv/pagamentos/formas");
     expect(init.method).toBe("GET");
     expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer access");
   });
 
-  it("lista vazia é devolvida como vazia (sem fallback para lista fixa)", async () => {
+  it("a ordem da resposta não vale como regra: a tela recebe a ordem oficial", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => resposta({ data: [] })),
+      vi.fn(async () => resposta({ data: [...FORMAS_DA_API].reverse() })),
     );
-    expect(await pagamentosApi.listarFormas()).toEqual([]);
+    const formas = await pagamentosApi.listarFormas();
+    expect(formas.map((f) => f.codigo)).toEqual([
+      "DINHEIRO",
+      "PIX",
+      "CARTAO_DE_DEBITO",
+      "CARTAO_DE_CREDITO",
+      "FIADO",
+    ]);
+  });
+
+  it("item desconhecido ou repetido é ignorado (nunca vira forma de pagamento)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        resposta({
+          data: [
+            FORMAS_DA_API[1],
+            { codigo: "VALE", rotulo: "Vale-presente" },
+            { ...FORMAS_DA_API[1], rotulo: "PIX duplicado" },
+            "Dinheiro",
+          ],
+        }),
+      ),
+    );
+    expect(await pagamentosApi.listarFormas()).toEqual([FORMAS_DA_API[1]]);
+  });
+
+  it("contrato antigo (string[]) ou lista vazia: erro, sem lista de reserva", async () => {
+    for (const data of [["Dinheiro", "PIX", "Cartão de Crédito"], [], null]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => resposta({ data })),
+      );
+      await expect(pagamentosApi.listarFormas(), JSON.stringify(data)).rejects.toThrow(
+        MENSAGEM_FORMAS_INVALIDAS,
+      );
+    }
   });
 
   it("falha da API vira PdvHttpError (sem fallback)", async () => {

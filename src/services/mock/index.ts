@@ -22,7 +22,9 @@ import type { PdvCaixa } from "@/types/caixa";
 import type { PdvCliente } from "@/types/cliente";
 import type { PdvDesconto } from "@/types/desconto";
 import type { PdvProduto } from "@/types/produto";
+import type { PdvFormaPagamento } from "@/types/pagamento";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
+import { ehCodigoFormaPagamento, LIMITE_PARCELAS_FIADO } from "@/lib/pagamento";
 
 function espera<T>(valor: T, ms: number): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(valor), ms));
@@ -50,10 +52,8 @@ function descontoMock(base: number, desconto: PdvDesconto | undefined): number {
  * POST /pdv/vendas), só para operar a interface em modo mock. Nenhuma regra
  * daqui vale para o adaptador real: lá o backend é a autoridade dos valores.
  */
-export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string): PdvVendaCriada {
-  const sequencial = vendasMock.size + 1;
-  const agora = new Date();
-  const itens = payload.itens.map((item) => {
+function itensMock(payload: PdvVendaPayload) {
+  return payload.itens.map((item) => {
     const produto = MOCK_PRODUTOS.find((p) => p.id === item.produtoId);
     const variante = produto?.variantes.find((v) => v.id === item.varianteId);
     const tamanho = variante?.tamanhos.find((t) => t.id === item.tamanhoId);
@@ -74,13 +74,79 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
       subtotal: centavos(bruto - descontoItem),
     };
   });
+}
+
+/** Valor final fictício (mesma ordem de descontos do Backend). */
+export function valorFinalMock(payload: PdvVendaPayload): number {
+  const subtotal = centavos(itensMock(payload).reduce((s, i) => s + i.subtotal, 0));
+  return centavos(subtotal - descontoMock(subtotal, payload.descontoVenda));
+}
+
+/**
+ * Fase 5.1/5.2 — as MESMAS recusas de linha do Backend (`validarLinhasDaVenda`
+ * e as regras de forma), com as mesmas mensagens, para operar a tela em mock.
+ * Não substitui o Backend: lá adquirente e tarifa também são conferidas no banco.
+ */
+export function problemaPagamentosMock(
+  payload: PdvVendaPayload,
+  valorFinal: number,
+): string | null {
+  const corpo = payload as unknown as Record<string, unknown>;
+  if ("totalParcelas" in corpo) return "property totalParcelas should not exist";
+  for (const linha of payload.pagamentos) {
+    if ("modalidade" in (linha as object)) return "property modalidade should not exist";
+    if (!ehCodigoFormaPagamento(linha.forma)) {
+      return "Forma de pagamento inválida. Use: DINHEIRO, PIX, CARTAO_DE_DEBITO, CARTAO_DE_CREDITO, FIADO.";
+    }
+    if (!Number.isFinite(linha.valor) || linha.valor <= 0)
+      return "Valor do pagamento deve ser maior que zero.";
+  }
+  const fiados = payload.pagamentos.filter((p) => p.forma === "FIADO");
+  if (fiados.length > 1) return "A venda aceita no máximo uma linha FIADO.";
+  const fiado = fiados[0];
+  if (fiado) {
+    if (!payload.clienteId)
+      return "Cliente é obrigatório para vendas com saldo pendente (venda fiada).";
+    if (fiado.adquirenteId) return "Adquirente não deve ser informada para FIADO.";
+    const n = fiado.parcelas ?? 1;
+    if (!Number.isInteger(n) || n < 1 || n > LIMITE_PARCELAS_FIADO) {
+      return `FIADO deve ter de 1 a ${LIMITE_PARCELAS_FIADO} parcelas.`;
+    }
+  }
+  for (const linha of payload.pagamentos) {
+    const cartao = linha.forma === "CARTAO_DE_DEBITO" || linha.forma === "CARTAO_DE_CREDITO";
+    if (linha.forma === "FIADO") continue;
+    if (!cartao && linha.adquirenteId)
+      return "Adquirente não deve ser informado para este pagamento.";
+    if (cartao && !linha.adquirenteId) return "Adquirente é obrigatório para pagamento no cartão.";
+    if (linha.forma === "CARTAO_DE_CREDITO" && !linha.parcelas) {
+      return "Parcelamento no crédito deve ser informado.";
+    }
+    if (linha.forma !== "CARTAO_DE_CREDITO" && (linha.parcelas ?? 1) !== 1) {
+      return "Este pagamento deve ser em 1 parcela.";
+    }
+  }
+  const soma = centavos(payload.pagamentos.reduce((s, p) => s + centavos(p.valor), 0));
+  if (soma !== valorFinal) {
+    return `A soma dos pagamentos (${soma.toFixed(2)}) deve ser igual ao valor final da venda (${valorFinal.toFixed(2)}). Use uma linha FIADO para o saldo que a cliente fica devendo.`;
+  }
+  return null;
+}
+
+export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string): PdvVendaCriada {
+  const sequencial = vendasMock.size + 1;
+  const agora = new Date();
+  const itens = itensMock(payload);
   const valorBruto = centavos(itens.reduce((s, i) => s + (i.precoOriginal ?? 0) * i.quantidade, 0));
   const subtotal = centavos(itens.reduce((s, i) => s + i.subtotal, 0));
   const descontoVenda = descontoMock(subtotal, payload.descontoVenda);
   const valorFinal = centavos(subtotal - descontoVenda);
-  const valorPago = centavos(payload.pagamentos.reduce((s, p) => s + p.valor, 0));
-  const valorPendente = centavos(Math.max(0, valorFinal - valorPago));
-  const totalParcelas = valorPendente > 0 ? (payload.totalParcelas ?? 1) : 1;
+  // FIADO é o saldo pendente (não vira pagamento recebido), com as parcelas da própria linha.
+  const recebidos = payload.pagamentos.filter((p) => p.forma !== "FIADO");
+  const fiado = payload.pagamentos.find((p) => p.forma === "FIADO");
+  const valorPago = centavos(recebidos.reduce((s, p) => s + p.valor, 0));
+  const valorPendente = fiado ? centavos(fiado.valor) : 0;
+  const totalParcelas = fiado ? (fiado.parcelas ?? 1) : 1;
   const valorParcela = centavos(valorPendente / totalParcelas);
   const cliente = MOCK_CLIENTES.find((c) => c.id === payload.clienteId);
   return {
@@ -101,13 +167,12 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
     valorFinal,
     valorPago,
     valorPendente,
-    formaPagamento: payload.pagamentos[0]?.forma ?? "Fiado",
+    formaPagamento: recebidos[0]?.forma ?? (fiado ? "FIADO" : "A definir"),
     totalParcelas,
-    pagamentos: payload.pagamentos.map((p) => ({
+    pagamentos: recebidos.map((p) => ({
       forma: p.forma,
       valor: p.valor,
       parcelas: p.parcelas ?? 1,
-      modalidade: p.modalidade ?? null,
       dataPagamento: agora.toISOString(),
     })),
     parcelas:
@@ -217,7 +282,7 @@ export const mockDataSource: PdvDataSource = {
   },
 
   pagamentos: {
-    listarFormas(): Promise<string[]> {
+    listarFormas(): Promise<PdvFormaPagamento[]> {
       return espera(MOCK_FORMAS_PAGAMENTO, 300);
     },
     listarAdquirentes() {
@@ -228,7 +293,16 @@ export const mockDataSource: PdvDataSource = {
   vendas: {
     async criar(payload: PdvVendaPayload, idempotencyKey: string): Promise<PdvVendaCriada> {
       // Mesma chave → mesma venda (simulação da idempotência do backend real).
-      const venda = vendasMock.get(idempotencyKey) ?? montarVendaMock(payload, idempotencyKey);
+      const existente = vendasMock.get(idempotencyKey);
+      if (!existente) {
+        // Mesmas recusas de linha do Backend (Fase 5.1), para a tela mostrar o 400.
+        const problema = problemaPagamentosMock(payload, valorFinalMock(payload));
+        if (problema) {
+          await espera(null, 300);
+          throw new PdvHttpError(problema, 400);
+        }
+      }
+      const venda = existente ?? montarVendaMock(payload, idempotencyKey);
       vendasMock.set(idempotencyKey, venda);
       return espera(venda, 1200);
     },

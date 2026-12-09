@@ -14,6 +14,7 @@ import type { PdvBuscaParams, PdvPagina } from "@/types/api";
 import type { PdvLoginPayload, PdvVendedor } from "@/types/auth";
 import type { PdvCaixa } from "@/types/caixa";
 import type { PdvCliente } from "@/types/cliente";
+import type { PdvFormaPagamento } from "@/types/pagamento";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
 
@@ -46,8 +47,11 @@ export interface PdvClientesPort {
 }
 
 export interface PdvPagamentosPort {
-  /** GET /api/v1/pdv/pagamentos/formas — rótulos cadastrados no Backoffice (`pagamentos[].forma`). */
-  listarFormas(): Promise<string[]>;
+  /**
+   * GET /api/v1/pdv/pagamentos/formas — a lista FECHADA de formas (Fase 5.1):
+   * `{ codigo, rotulo, exigeAdquirente, parcelasMax, troco, gaveta }`.
+   */
+  listarFormas(): Promise<PdvFormaPagamento[]>;
   /** GET /api/v1/pdv/pagamentos/adquirentes — ativas, com modalidades e parcelamentos autorizados. */
   listarAdquirentes(): Promise<PdvAdquirente[]>;
 }

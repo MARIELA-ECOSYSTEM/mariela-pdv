@@ -10,6 +10,7 @@
 import type { PdvAdquirente } from "@/types/adquirente";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvCliente } from "@/types/cliente";
+import type { PdvFormaPagamento } from "@/types/pagamento";
 
 export const MOCK_PRODUTOS: PdvProduto[] = [
   {
@@ -233,7 +234,52 @@ export const MOCK_CLIENTES: PdvCliente[] = [
  * Mesmo formato de GET /pdv/pagamentos/formas. "Fiado" não entra: no backend
  * fiado não é forma de pagamento (é saldo pendente) — o PDV o oferece à parte.
  */
-export const MOCK_FORMAS_PAGAMENTO = ["Dinheiro", "PIX", "Débito", "Crédito"];
+/**
+ * Mesmo formato de GET /pdv/pagamentos/formas (Fase 5.1): a lista fechada de
+ * cinco códigos, com as regras do Backend. Não é configurável.
+ */
+export const MOCK_FORMAS_PAGAMENTO: PdvFormaPagamento[] = [
+  {
+    codigo: "DINHEIRO",
+    rotulo: "Dinheiro",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: true,
+    gaveta: true,
+  },
+  {
+    codigo: "PIX",
+    rotulo: "PIX",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "CARTAO_DE_DEBITO",
+    rotulo: "Cartão de débito",
+    exigeAdquirente: true,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "CARTAO_DE_CREDITO",
+    rotulo: "Cartão de crédito",
+    exigeAdquirente: true,
+    parcelasMax: null,
+    troco: false,
+    gaveta: false,
+  },
+  {
+    codigo: "FIADO",
+    rotulo: "Fiado",
+    exigeAdquirente: false,
+    parcelasMax: 12,
+    troco: false,
+    gaveta: false,
+  },
+];
 
 /** Mesmo formato de GET /pdv/pagamentos/adquirentes (AdquirentePdv). */
 export const MOCK_ADQUIRENTES: PdvAdquirente[] = [

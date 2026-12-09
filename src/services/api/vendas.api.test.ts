@@ -23,7 +23,7 @@ const PAYLOAD: PdvVendaPayload = {
   clienteId: "cli1",
   descontoVenda: { tipo: "monetario", valor: 10 },
   itens: [{ produtoId: "p1", varianteId: "v1", tamanhoId: "t1", quantidade: 2 }],
-  pagamentos: [{ forma: "dinheiro", valor: 189.9 }],
+  pagamentos: [{ forma: "DINHEIRO", valor: 189.9 }],
 };
 
 describe("vendasApi.criar", () => {
@@ -99,7 +99,7 @@ describe("vendasApi.criar", () => {
           desconto: { tipo: "percentual", valor: 15 },
         },
       ],
-      pagamentos: [{ forma: "dinheiro", valor: 85 }],
+      pagamentos: [{ forma: "DINHEIRO", valor: 85 }],
     };
 
     await vendasApi.criar(payload, "chave-item-desconto");
@@ -127,7 +127,7 @@ describe("vendasApi.criar", () => {
           desconto: { tipo: "percentual", valor: 0 },
         },
       ],
-      pagamentos: [{ forma: "dinheiro", valor: 100 }],
+      pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
     };
 
     await vendasApi.criar(payload, "chave-sem-desconto");

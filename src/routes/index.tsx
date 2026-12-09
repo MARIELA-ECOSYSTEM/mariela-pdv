@@ -14,13 +14,7 @@ import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
 import { useCarrinho } from "@/features/carrinho/useCarrinho";
 import { useAtalhos } from "@/features/atalhos/useAtalhos";
 import { useOpcoesPagamento } from "@/features/pagamento/useOpcoesPagamento";
-import {
-  formaEhCredito,
-  formaEhFiado,
-  modalidadeCartao,
-  montarPagamentosParaEnvio,
-  validarPagamentos,
-} from "@/lib/pagamento";
+import { cartaoDaForma, montarPagamentosParaEnvio, validarPagamentos } from "@/lib/pagamento";
 import { ajustarParcelas, encontrarAdquirente, suportaModalidade } from "@/lib/adquirente";
 import { arredondarCentavos } from "@/lib/desconto";
 import {
@@ -47,6 +41,7 @@ import type { PdvProduto } from "@/types/produto";
 import type { PdvCliente } from "@/types/cliente";
 import type { PdvCaixaEstado } from "@/types/caixa";
 import { DESCONTO_ZERO, type PdvDesconto } from "@/types/desconto";
+import type { CodigoFormaPagamento } from "@/types/pagamento";
 import type { PdvPagamentoLinha, PdvVendaPayload, PdvVendaTentativa } from "@/types/venda";
 
 export const Route = createFileRoute("/")({
@@ -247,39 +242,36 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
     [pagamentos, total, adquirentes, temCliente],
   );
 
-  function adicionarPagamento(forma: string) {
+  function adicionarPagamento(forma: CodigoFormaPagamento) {
+    // FIADO é uma linha só: a segunda nunca entra (o botão também fica desabilitado).
+    if (forma === "FIADO" && pagamentos.some((p) => p.forma === "FIADO")) return;
     // Cartão com uma única maquininha válida: já vem escolhida (menos um passo).
-    const modalidade = modalidadeCartao(forma);
-    const validas = modalidade ? adquirentes.filter((a) => suportaModalidade(a, modalidade)) : [];
+    const cartao = cartaoDaForma(forma);
+    const validas = cartao ? adquirentes.filter((a) => suportaModalidade(a, cartao)) : [];
     const unica = validas.length === 1 ? validas[0] : undefined;
-    const parcelas =
-      modalidade === "credito"
-        ? (ajustarParcelas(unica, 1) ?? 1)
-        : formaEhFiado(forma)
-          ? 1
-          : undefined;
+    // Crédito: a menor parcela autorizada na maquininha; débito, FIADO e demais: 1.
+    const parcelas = cartao === "credito" ? (ajustarParcelas(unica, 1) ?? 1) : 1;
     setPagamentos((atuais) => [
       ...atuais,
       {
         id: gerarUuid(),
         forma,
         valor: arredondarCentavos(pagamentoTotais.pendente),
+        parcelas,
         ...(unica ? { adquirenteId: unica.id } : {}),
-        ...(parcelas ? { parcelas } : {}),
       },
     ]);
   }
 
-  /** Troca de adquirente reajusta as parcelas para as autorizadas na configuração. */
+  /** Troca de adquirente (só cartões): no crédito, reajusta as parcelas às autorizadas. */
   function alterarAdquirente(id: string, adquirenteId: string) {
     const adquirente = encontrarAdquirente(adquirentes, adquirenteId);
     setPagamentos((atuais) =>
       atuais.map((p) => {
         if (p.id !== id) return p;
-        const parcelas = formaEhCredito(p.forma)
-          ? (ajustarParcelas(adquirente, p.parcelas) ?? 1)
-          : undefined;
-        return { ...p, adquirenteId, ...(parcelas ? { parcelas } : {}) };
+        const parcelas =
+          p.forma === "CARTAO_DE_CREDITO" ? (ajustarParcelas(adquirente, p.parcelas) ?? 1) : 1;
+        return { ...p, adquirenteId: adquirenteId || undefined, parcelas };
       }),
     );
   }
@@ -321,12 +313,9 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
   function montarPayload(): PdvVendaPayload {
     // POST /api/v1/pdv/vendas — o frontend envia apenas intenção.
     // Preço, estoque e total são autoridade do backend; troco não é enviado
-    // (dinheiro vai pelo valor aplicado). A linha local "Fiado" nunca vai em
-    // `pagamentos` (ver montarPagamentosParaEnvio).
-    const { pagamentos: pagamentosParaEnvio, totalParcelas } = montarPagamentosParaEnvio(
-      pagamentos,
-      total,
-    );
+    // (dinheiro vai pelo valor aplicado). As linhas somam o total: o saldo é a
+    // linha FIADO com as suas parcelas (ver montarPagamentosParaEnvio).
+    const pagamentosParaEnvio = montarPagamentosParaEnvio(pagamentos, total);
     // Descontos sempre dentro da base atual: envia exatamente o que a tela mostra.
     const descontos = limitarDescontosDaVenda(carrinho.itens, descontoVenda);
 
@@ -341,7 +330,6 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
         desconto: item.desconto,
       })),
       pagamentos: pagamentosParaEnvio,
-      ...(totalParcelas ? { totalParcelas } : {}),
     };
   }
 

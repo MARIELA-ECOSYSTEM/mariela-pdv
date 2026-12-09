@@ -12,7 +12,7 @@ import { CatalogoProdutos } from "@/components/pdv/catalogo/CatalogoProdutos";
 import { PagamentoPanel } from "@/components/pdv/pagamento/PagamentoPanel";
 import { ProdutoDialog } from "@/components/pdv/produto/ProdutoDialog";
 import { ConferenciaDialog } from "@/components/pdv/venda/ConferenciaDialog";
-import { validarPagamentos } from "@/lib/pagamento";
+import { REGRAS_FORMA, validarPagamentos } from "@/lib/pagamento";
 import { calcularTotaisPagamento, calcularTotaisVenda } from "@/lib/venda-totais";
 import type { PdvAdquirente } from "@/types/adquirente";
 import type { PdvItemCarrinho } from "@/types/carrinho";
@@ -20,6 +20,9 @@ import type { PdvCliente } from "@/types/cliente";
 import type { PdvDesconto } from "@/types/desconto";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvPagamentoLinha } from "@/types/venda";
+
+/** As cinco formas como GET /pdv/pagamentos/formas as devolve (lista fechada, ordem oficial). */
+const MOCK_FORMAS_PAGAMENTO = Object.values(REGRAS_FORMA);
 
 // React 19: marca o ambiente como de testes com act.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,7 +95,7 @@ function renderPagamento(
       pagamentos,
       totaisVenda,
       totais,
-      formas: { estado: "success", dados: ["Dinheiro", "PIX", "Débito", "Crédito"] },
+      formas: { estado: "success", dados: MOCK_FORMAS_PAGAMENTO },
       adquirentes: { estado: "success", dados: ADQ },
       problema,
       onRecarregarOpcoes: () => {},
@@ -123,7 +126,7 @@ describe("F-01 — situação coerente com o bloqueio", () => {
   });
 
   it("crédito sem maquininha: não mostra 'Pagamento completo'; o motivo aparece uma vez", () => {
-    renderPagamento([{ id: "1", forma: "Crédito", valor: 389.9, parcelas: 1 }]);
+    renderPagamento([{ id: "1", forma: "CARTAO_DE_CREDITO", valor: 389.9, parcelas: 1 }]);
     expect(textoDoc()).not.toContain("Pagamento completo");
     expect(textoDoc().split("Escolha a maquininha do pagamento").length - 1).toBe(1);
   });
@@ -150,7 +153,7 @@ describe("F-01 — situação coerente com o bloqueio", () => {
 describe("F-03 — Fiado sem cliente oferece 'Selecionar cliente'", () => {
   const pagamentos: PdvPagamentoLinha[] = [
     { id: "1", forma: "PIX", valor: 100 },
-    { id: "2", forma: "Fiado", valor: 289.9, parcelas: 1 },
+    { id: "2", forma: "FIADO", valor: 289.9, parcelas: 1 },
   ];
 
   it("o botão aparece junto do aviso e abre o diálogo existente (callback)", () => {
@@ -177,11 +180,105 @@ describe("F-03 — Fiado sem cliente oferece 'Selecionar cliente'", () => {
   });
 });
 
+describe("Fase 5.2 — tela de pagamento com a lista fechada", () => {
+  it("apresenta as cinco formas com rótulos legíveis e adiciona pelo CÓDIGO", () => {
+    const onAdicionar = vi.fn();
+    const totaisVenda = calcularTotaisVenda([ITEM], undefined);
+    render(
+      createElement(PagamentoPanel, {
+        pagamentos: [],
+        totaisVenda,
+        totais: calcularTotaisPagamento([], totaisVenda.total),
+        formas: { estado: "success", dados: MOCK_FORMAS_PAGAMENTO },
+        adquirentes: { estado: "success", dados: ADQ },
+        onRecarregarOpcoes: () => {},
+        enviando: false,
+        onAdicionar,
+        onAlterarValor: () => {},
+        onAlterarParcelas: () => {},
+        onAlterarAdquirente: () => {},
+        onRemover: () => {},
+        onVoltar: () => {},
+        onConferir: () => {},
+      }),
+    );
+    const rotulos = [...document.querySelectorAll("[data-forma]")].map((b) => b.textContent);
+    expect(rotulos).toEqual(["Dinheiro", "PIX", "Cartão de débito", "Cartão de crédito", "Fiado"]);
+    act(() => botao("Cartão de crédito")!.click());
+    expect(onAdicionar).toHaveBeenCalledWith("CARTAO_DE_CREDITO");
+  });
+
+  it("PIX e dinheiro não mostram maquininha nem parcelas; cartões mostram maquininha", () => {
+    renderPagamento([
+      { id: "1", forma: "PIX", valor: 100 },
+      { id: "2", forma: "DINHEIRO", valor: 89.9 },
+      { id: "3", forma: "CARTAO_DE_DEBITO", valor: 100, adquirenteId: "a", parcelas: 1 },
+      { id: "4", forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: "a", parcelas: 1 },
+    ]);
+    const linha = (forma: string) => document.querySelector(`[data-linha="${forma}"]`)!;
+    expect(linha("PIX").querySelector("select")).toBeNull();
+    expect(linha("DINHEIRO").querySelector("select")).toBeNull();
+    // Débito: só a maquininha (sem parcelamento); crédito: maquininha + parcelamento.
+    expect(linha("CARTAO_DE_DEBITO").querySelectorAll("select")).toHaveLength(1);
+    expect(linha("CARTAO_DE_CREDITO").querySelectorAll("select")).toHaveLength(2);
+    // Débito oferece só maquininhas com débito (B não aceita débito).
+    const opcoesDebito = [...linha("CARTAO_DE_DEBITO").querySelectorAll("option")].map(
+      (o) => o.textContent,
+    );
+    expect(opcoesDebito).toEqual(["Selecione", "Maquininha A"]);
+  });
+
+  it("FIADO: parcelas 1 a 12 separadas do cartão, valor 'a receber' e botão Fiado desativado", () => {
+    renderPagamento(
+      [
+        { id: "1", forma: "PIX", valor: 100 },
+        { id: "2", forma: "FIADO", valor: 289.9, parcelas: 3 },
+      ],
+      { cliente: CLIENTE },
+    );
+    const fiado = document.querySelector('[data-linha="FIADO"]')!;
+    const opcoes = [...fiado.querySelectorAll("option")].map((o) => o.textContent);
+    expect(opcoes).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}x`));
+    expect(fiado.textContent).toContain("A receber (Fiado)");
+    expect(fiado.textContent).toContain("não é dinheiro recebido agora");
+    expect(fiado.textContent).toMatch(/3x de R\$\s96,63/);
+    expect((botao("Fiado") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("resumo em tempo real: soma das linhas, pago agora, a receber e troco", () => {
+    renderPagamento(
+      [
+        { id: "1", forma: "DINHEIRO", valor: 110 },
+        { id: "2", forma: "FIADO", valor: 289.9, parcelas: 1 },
+      ],
+      { cliente: CLIENTE },
+    );
+    const resumo = (n: string) =>
+      document.querySelector(`[data-resumo="${n}"]`)?.textContent?.replace(/\s+/g, " ");
+    expect(resumo("soma")).toMatch(/Soma dos pagamentos\s*R\$\s399,90 de R\$\s389,90/);
+    expect(resumo("pago-agora")).toMatch(/R\$\s110,00/);
+    expect(resumo("a-receber")).toMatch(/A receber \(Fiado\)\s*R\$\s289,90/);
+    expect(resumo("troco")).toMatch(/Troco a devolver\s*R\$\s10,00/);
+  });
+
+  it("duas linhas FIADO: bloqueia com o motivo", () => {
+    const { botaoConferir } = renderPagamento(
+      [
+        { id: "1", forma: "FIADO", valor: 100, parcelas: 1 },
+        { id: "2", forma: "FIADO", valor: 289.9, parcelas: 1 },
+      ],
+      { cliente: CLIENTE },
+    );
+    expect(textoDoc()).toContain("A venda aceita só uma linha de Fiado.");
+    expect(botaoConferir.disabled).toBe(true);
+  });
+});
+
 describe("F-05 — valores de pagamento com duas casas", () => {
   it("campos exibem 289,90 e 100,00", () => {
     renderPagamento([
       { id: "1", forma: "PIX", valor: 100 },
-      { id: "2", forma: "Fiado", valor: 289.9, parcelas: 1 },
+      { id: "2", forma: "FIADO", valor: 289.9, parcelas: 1 },
     ]);
     const valores = [...document.querySelectorAll("li input")].map(
       (i) => (i as HTMLInputElement).value,
@@ -247,7 +344,7 @@ describe("F-06 — Fiado uma única vez na conferência", () => {
   it("PIX + Fiado com cliente: Fiado aparece uma vez, com a cliente; 'Pago agora' preservado", () => {
     const pagamentos: PdvPagamentoLinha[] = [
       { id: "1", forma: "PIX", valor: 100 },
-      { id: "2", forma: "Fiado", valor: 289.9, parcelas: 1 },
+      { id: "2", forma: "FIADO", valor: 289.9, parcelas: 1 },
     ];
     const totais = calcularTotaisVenda([ITEM], undefined);
     render(

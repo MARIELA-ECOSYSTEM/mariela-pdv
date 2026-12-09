@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const VERSAO_ESPERADA = "0.1.3";
+const VERSAO_ESPERADA = "0.1.4";
 
 const ler = (relativo: string) =>
   readFileSync(resolve(process.cwd(), relativo), "utf8").replace(/\r\n?/g, "\n");

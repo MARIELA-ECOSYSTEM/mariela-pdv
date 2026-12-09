@@ -6,6 +6,7 @@
  * carrinho local: os números são repassados exatamente como registrados.
  * Funções puras — sem React, sem rede, sem efeitos sobre a venda.
  */
+import { rotuloDaForma } from "@/lib/pagamento";
 import type { PdvCliente } from "@/types/cliente";
 import type {
   PdvClienteComprovante,
@@ -49,7 +50,6 @@ const copiarPagamento = (p: PdvVendaPagamentoRegistrado): PdvVendaPagamentoRegis
   forma: p.forma,
   valor: p.valor,
   parcelas: p.parcelas,
-  modalidade: p.modalidade ?? null,
   dataPagamento: p.dataPagamento,
 });
 
@@ -193,7 +193,8 @@ export function montarModeloComprovante(
         forma: p.forma,
         valor: p.valor,
         parcelas,
-        rotulo: parcelas > 1 ? `${p.forma} · ${parcelas}x` : p.forma,
+        // Código → rótulo oficial (ex.: CARTAO_DE_CREDITO → "Cartão de crédito"); texto antigo fica como veio.
+        rotulo: parcelas > 1 ? `${rotuloDaForma(p.forma)} · ${parcelas}x` : rotuloDaForma(p.forma),
       };
     }),
     aReceber: valorPendente > 0 ? { valor: valorPendente, parcelas: venda.parcelas ?? [] } : null,

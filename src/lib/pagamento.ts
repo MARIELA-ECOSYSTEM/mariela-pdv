@@ -1,148 +1,154 @@
 /**
- * `forma` é string livre por contrato do backend: as formas vêm de
- * GET /pdv/pagamentos/formas (cadastro do Backoffice) e o backend NÃO informa
- * a modalidade de cada uma. Estas funções reconhecem, pelo rótulo, quando a
- * forma é de cartão (débito/crédito — exige adquirente) e quando é dinheiro
- * (troco).
+ * Fase 5.2 — regras de pagamento do PDV sobre a LISTA FECHADA de formas
+ * (`DINHEIRO`, `PIX`, `CARTAO_DE_DEBITO`, `CARTAO_DE_CREDITO`, `FIADO`).
  *
- * A tarifa e as regras de parcelamento NÃO são cadastradas no PDV: vêm da
- * configuração do Backoffice pela API. Aqui não existe cálculo fixo de tarifa.
+ * As regras essenciais abaixo espelham o Backend (Fase 5.1) para impedir, ainda
+ * na tela, o que ele recusaria — o Backend continua sendo a autoridade final.
+ * Nada aqui deduz a forma por texto, regex ou nome: só o código vale.
+ *
+ * Tarifa e parcelamento do cartão NÃO são configurados no PDV: vêm da
+ * adquirente (GET /pdv/pagamentos/adquirentes).
  */
 import { encontrarAdquirente, parcelasPermitidas, suportaModalidade } from "@/lib/adquirente";
 import { formatMoeda } from "@/lib/format";
 import type { PdvAdquirente, PdvModalidadeCartao } from "@/types/adquirente";
+import {
+  CODIGOS_FORMA_PAGAMENTO,
+  type CodigoFormaPagamento,
+  type PdvFormaPagamento,
+} from "@/types/pagamento";
 
-export function formaEhCredito(forma: string): boolean {
-  return /cr[eé]dito/i.test(forma);
-}
+/** Limite de parcelas do FIADO (Backend: `LIMITE_PARCELAS_FIADO`). */
+export const LIMITE_PARCELAS_FIADO = 12;
 
-export function formaEhDebito(forma: string): boolean {
-  return /d[eé]bito/i.test(forma);
-}
+/**
+ * Regras essenciais de cada código, iguais às do Backend. Usadas na validação
+ * mesmo que a resposta de GET /pdv/pagamentos/formas venha diferente.
+ */
+export const REGRAS_FORMA: Readonly<Record<CodigoFormaPagamento, PdvFormaPagamento>> = {
+  DINHEIRO: {
+    codigo: "DINHEIRO",
+    rotulo: "Dinheiro",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: true,
+    gaveta: true,
+  },
+  PIX: {
+    codigo: "PIX",
+    rotulo: "PIX",
+    exigeAdquirente: false,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  CARTAO_DE_DEBITO: {
+    codigo: "CARTAO_DE_DEBITO",
+    rotulo: "Cartão de débito",
+    exigeAdquirente: true,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+  },
+  CARTAO_DE_CREDITO: {
+    codigo: "CARTAO_DE_CREDITO",
+    rotulo: "Cartão de crédito",
+    exigeAdquirente: true,
+    parcelasMax: null,
+    troco: false,
+    gaveta: false,
+  },
+  FIADO: {
+    codigo: "FIADO",
+    rotulo: "Fiado",
+    exigeAdquirente: false,
+    parcelasMax: LIMITE_PARCELAS_FIADO,
+    troco: false,
+    gaveta: false,
+  },
+};
 
-export function formaEhCartao(forma: string): boolean {
-  return formaEhCredito(forma) || formaEhDebito(forma);
+export function ehCodigoFormaPagamento(valor: unknown): valor is CodigoFormaPagamento {
+  return (
+    typeof valor === "string" && (CODIGOS_FORMA_PAGAMENTO as readonly string[]).includes(valor)
+  );
 }
 
 /**
- * Modalidade técnica (`pagamentos[].modalidade` de POST /pdv/vendas) de uma
- * forma de cartão; `undefined` para as demais (enviadas sem modalidade,
- * como o contrato permite). Crédito tem precedência se o rótulo citar ambos.
+ * Rótulo para exibir uma forma: o oficial quando é um código; senão o texto
+ * como veio (registro antigo devolvido pelo Backend, marcado como forma antiga).
  */
-export function modalidadeCartao(forma: string): PdvModalidadeCartao | undefined {
-  if (formaEhCredito(forma)) return "credito";
-  if (formaEhDebito(forma)) return "debito";
+export function rotuloDaForma(forma: string): string {
+  return ehCodigoFormaPagamento(forma) ? REGRAS_FORMA[forma].rotulo : forma.trim();
+}
+
+/** Tabela de tarifa da adquirente usada pelo cartão (`undefined` = não é cartão). */
+export function cartaoDaForma(forma: CodigoFormaPagamento): PdvModalidadeCartao | undefined {
+  if (forma === "CARTAO_DE_DEBITO") return "debito";
+  if (forma === "CARTAO_DE_CREDITO") return "credito";
   return undefined;
 }
 
+export const formaEhCartao = (forma: CodigoFormaPagamento) => REGRAS_FORMA[forma].exigeAdquirente;
+
 /**
- * Forma que fala em cartão mas não diz se é débito ou crédito (ex.: "Cartão").
- * O PDV NÃO adivinha a modalidade: enviar sem modalidade faria o backend
- * registrar um pagamento de cartão sem maquininha e sem tarifa. Fica
- * indisponível até o cadastro no Backoffice deixar a modalidade explícita.
+ * Formas oferecidas na tela, a partir de GET /pdv/pagamentos/formas. Só os
+ * cinco códigos conhecidos (qualquer outro item é ignorado), sem repetição e na
+ * ORDEM OFICIAL — a ordem da resposta não é regra de negócio. O rótulo da API é
+ * usado quando presente; as regras essenciais continuam as de `REGRAS_FORMA`.
  */
-export function formaCartaoAmbigua(forma: string): boolean {
-  return /cart[aã]o/i.test(forma) && !modalidadeCartao(forma);
+export function normalizarFormas(resposta: unknown): PdvFormaPagamento[] {
+  if (!Array.isArray(resposta)) return [];
+  const recebidas = new Map<CodigoFormaPagamento, PdvFormaPagamento>();
+  for (const item of resposta) {
+    const codigo = (item as { codigo?: unknown } | null)?.codigo;
+    if (!ehCodigoFormaPagamento(codigo) || recebidas.has(codigo)) continue;
+    const bruto = item as Partial<PdvFormaPagamento>;
+    const regra = REGRAS_FORMA[codigo];
+    const parcelasMax =
+      typeof bruto.parcelasMax === "number" && Number.isInteger(bruto.parcelasMax)
+        ? bruto.parcelasMax
+        : bruto.parcelasMax === null
+          ? null
+          : regra.parcelasMax;
+    recebidas.set(codigo, {
+      codigo,
+      rotulo:
+        typeof bruto.rotulo === "string" && bruto.rotulo.trim()
+          ? bruto.rotulo.trim()
+          : regra.rotulo,
+      exigeAdquirente:
+        typeof bruto.exigeAdquirente === "boolean" ? bruto.exigeAdquirente : regra.exigeAdquirente,
+      parcelasMax,
+      troco: typeof bruto.troco === "boolean" ? bruto.troco : regra.troco,
+      gaveta: typeof bruto.gaveta === "boolean" ? bruto.gaveta : regra.gaveta,
+    });
+  }
+  return CODIGOS_FORMA_PAGAMENTO.flatMap((codigo) => {
+    const forma = recebidas.get(codigo);
+    return forma ? [forma] : [];
+  });
 }
 
-/** Dinheiro: a única forma em que o valor recebido pode passar do total (troco). */
-export function formaEhDinheiro(forma: string): boolean {
-  return /dinheiro/i.test(forma);
+/** Parcelas oferecidas no FIADO: 1 até o menor entre o limite da API e 12. */
+export function parcelasDoFiado(formas: PdvFormaPagamento[] = []): number[] {
+  const daApi = formas.find((f) => f.codigo === "FIADO")?.parcelasMax;
+  const maximo = Math.min(
+    LIMITE_PARCELAS_FIADO,
+    typeof daApi === "number" && daApi >= 1 ? daApi : LIMITE_PARCELAS_FIADO,
+  );
+  return Array.from({ length: maximo }, (_, i) => i + 1);
 }
 
-/**
- * Rótulo local do saldo pendente. No backend fiado NÃO é forma de pagamento:
- * a linha nunca é enviada (vira `valorPendente` + `totalParcelas`).
- */
-export const FORMA_FIADO = "Fiado";
+// ---------------------------------------------------------------------------
+// Composição de pagamentos
+// ---------------------------------------------------------------------------
 
-/**
- * Botões de forma de pagamento: exatamente as formas cadastradas (sem vazios
- * nem repetidas), mais a opção local Fiado quando a loja não a cadastrou.
- */
-export function formasParaExibir(formas: string[]): string[] {
-  const vistas = new Set<string>();
-  const lista: string[] = [];
-  for (const bruta of formas) {
-    const forma = bruta.trim();
-    const chave = forma.toLowerCase();
-    if (!forma || vistas.has(chave)) continue;
-    vistas.add(chave);
-    lista.push(forma);
-  }
-  if (!lista.some(formaEhFiado)) lista.push(FORMA_FIADO);
-  return lista;
-}
-
-/**
- * Texto do bloqueio "Fiado sem cliente" de `validarPagamentos`. Exposto para a
- * tela oferecer, junto do aviso, a ação de selecionar a cliente.
- */
-export const MENSAGEM_FIADO_SEM_CLIENTE =
-  "Venda no Fiado precisa de cliente. Selecione a cliente antes de conferir.";
-
-/**
- * Texto do bloqueio "falta receber" de `validarPagamentos`. Exposto para a tela
- * reconhecer esse caso e mostrá-lo uma só vez (na situação do pagamento).
- */
-export function mensagemFaltaReceber(falta: number): string {
-  return `Falta receber ${formatMoeda(falta)}. Adicione outro pagamento ou lance a diferença no Fiado.`;
-}
-
-/**
- * Problema que impede conferir a venda, em linguagem da vendedora — ou null.
- * O backend continua sendo a autoridade; aqui só se evita enviar o que ele
- * recusaria ou registraria de forma diferente do que a tela mostra:
- *  - forma de cartão ambígua (sem débito/crédito no nome);
- *  - cartão (`validarPagamentoEstruturado`): adquirente obrigatória, que aceite
- *    a modalidade e, no crédito, parcelamento configurado nela;
- *  - pagamento abaixo do total sem a diferença lançada no Fiado: o backend
- *    transformaria a falta em saldo pendente (venda fiada) sem ninguém ver;
- *  - Fiado sem cliente: o backend exige cliente para saldo pendente
- *    ("Cliente é obrigatório para vendas com saldo pendente").
- * Linhas sem valor (ex.: dinheiro todo absorvido pelo troco) não são enviadas
- * e por isso não passam pelas regras de cartão.
- */
-export function validarPagamentos(
-  pagamentos: Array<{
-    forma: string;
-    valor: number;
-    parcelas?: number | undefined;
-    adquirenteId?: string | undefined;
-  }>,
-  total: number,
-  adquirentes: PdvAdquirente[],
-  temCliente = false,
-): string | null {
-  const ambigua = pagamentos.find((p) => formaCartaoAmbigua(p.forma));
-  if (ambigua) {
-    return `“${ambigua.forma}” não informa se é débito ou crédito. Remova este pagamento e use uma forma de débito ou crédito.`;
-  }
-
-  for (const p of aplicarTroco(pagamentos, total)) {
-    const modalidade = modalidadeCartao(p.forma);
-    if (!modalidade || p.valorAplicado <= 0) continue;
-    const adquirente = encontrarAdquirente(adquirentes, p.adquirenteId);
-    if (!adquirente) return `Escolha a maquininha do pagamento em ${p.forma}.`;
-    if (!suportaModalidade(adquirente, modalidade)) {
-      return `A maquininha ${adquirente.nome} não aceita ${modalidade === "credito" ? "crédito" : "débito"}.`;
-    }
-    if (modalidade === "credito" && !parcelasPermitidas(adquirente).includes(p.parcelas ?? 0)) {
-      return `Escolha o parcelamento do pagamento em ${p.forma}.`;
-    }
-  }
-
-  const cobertura = pagamentos.reduce((soma, p) => soma + centavos(p.valor), 0);
-  const falta = centavos(total) - cobertura;
-  if (falta > 0) return mensagemFaltaReceber(falta / 100);
-
-  const fiado = pagamentos
-    .filter((p) => formaEhFiado(p.forma))
-    .reduce((soma, p) => soma + centavos(p.valor), 0);
-  if (fiado > 0 && !temCliente) {
-    return MENSAGEM_FIADO_SEM_CLIENTE;
-  }
-  return null;
+export interface LinhaPagamento {
+  forma: CodigoFormaPagamento;
+  valor: number;
+  parcelas?: number | undefined;
+  adquirenteId?: string | undefined;
 }
 
 function centavos(valor: number): number {
@@ -150,20 +156,19 @@ function centavos(valor: number): number {
 }
 
 export interface PdvTroco {
-  /** Valor a devolver à cliente — sai sempre do dinheiro recebido. */
+  /** Valor a devolver à cliente — sai sempre do DINHEIRO recebido. */
   troco: number;
   /**
-   * Valor acima do total que NÃO pode virar troco (porque não há dinheiro
-   * suficiente para absorvê-lo — ex.: PIX/cartão acima do total). > 0 =
-   * pagamento inválido, a venda não pode ser conferida.
+   * Valor acima do total que NÃO pode virar troco (não há dinheiro suficiente
+   * para absorvê-lo — ex.: PIX ou cartão acima do total). > 0 = inválido.
    */
   excedente: number;
 }
 
 /**
- * O valor digitado numa linha de Dinheiro é o RECEBIDO da cliente. O que
- * passa do total da venda vira troco, limitado ao total recebido em dinheiro.
- * Linhas Fiado contam como cobertura (mesma regra da tela).
+ * Na linha DINHEIRO a vendedora digita o valor RECEBIDO da cliente. O que passa
+ * do total da venda vira troco, limitado ao dinheiro recebido. PIX, cartão e
+ * FIADO nunca têm troco: o que passar do total com eles é excedente.
  */
 export function calcularTroco(
   pagamentos: Array<{ forma: string; valor: number }>,
@@ -172,7 +177,7 @@ export function calcularTroco(
   const cobertura = pagamentos.reduce((soma, p) => soma + centavos(p.valor), 0);
   const excesso = Math.max(0, cobertura - centavos(total));
   const dinheiro = pagamentos
-    .filter((p) => formaEhDinheiro(p.forma))
+    .filter((p) => p.forma === "DINHEIRO")
     .reduce((soma, p) => soma + centavos(p.valor), 0);
   const troco = Math.min(excesso, dinheiro);
   return { troco: troco / 100, excedente: (excesso - troco) / 100 };
@@ -180,7 +185,7 @@ export function calcularTroco(
 
 /**
  * Valor APLICADO à venda de cada linha: o troco é descontado das linhas de
- * Dinheiro (da última para a primeira); as demais ficam como estão.
+ * DINHEIRO (da última para a primeira); as demais ficam como estão.
  */
 export function aplicarTroco<T extends { forma: string; valor: number }>(
   pagamentos: T[],
@@ -189,7 +194,7 @@ export function aplicarTroco<T extends { forma: string; valor: number }>(
   let restante = centavos(calcularTroco(pagamentos, total).troco);
   const aplicados = pagamentos.map((p) => centavos(p.valor));
   for (let i = pagamentos.length - 1; i >= 0 && restante > 0; i -= 1) {
-    if (!formaEhDinheiro(pagamentos[i]!.forma)) continue;
+    if (pagamentos[i]!.forma !== "DINHEIRO") continue;
     const desconto = Math.min(aplicados[i]!, restante);
     aplicados[i] = aplicados[i]! - desconto;
     restante -= desconto;
@@ -197,91 +202,147 @@ export function aplicarTroco<T extends { forma: string; valor: number }>(
   return pagamentos.map((p, i) => ({ ...p, valorAplicado: aplicados[i]! / 100 }));
 }
 
-/**
- * FIADO: o cliente não paga no ato e fica com saldo a receber. O frontend
- * apenas representa essa intenção (valor pendente e nº de parcelas); as regras
- * de cobrança e vencimentos são autoridade do backend.
- */
-export function formaEhFiado(forma: string): boolean {
-  return /fiad/i.test(forma);
+// ---------------------------------------------------------------------------
+// Validação (antes de conferir a venda)
+// ---------------------------------------------------------------------------
+
+export const MENSAGEM_FIADO_SEM_CLIENTE =
+  "Venda no Fiado precisa de cliente. Selecione a cliente antes de conferir.";
+
+export const MENSAGEM_FIADO_DUPLICADO =
+  "A venda aceita só uma linha de Fiado. Remova a linha repetida.";
+
+export function mensagemFaltaReceber(falta: number): string {
+  return `Falta receber ${formatMoeda(falta)}. Adicione outro pagamento ou lance a diferença no Fiado.`;
+}
+
+export function mensagemExcedente(excedente: number): string {
+  return `Os pagamentos passam do total em ${formatMoeda(excedente)}. Só dinheiro tem troco — ajuste os valores.`;
+}
+
+function problemaDaLinha(
+  p: LinhaPagamento,
+  valorAplicado: number,
+  adquirentes: PdvAdquirente[],
+): string | null {
+  if (!ehCodigoFormaPagamento(p.forma)) {
+    return `“${String(p.forma)}” não é uma forma de pagamento válida. Remova esta linha.`;
+  }
+  const regra = REGRAS_FORMA[p.forma];
+  if (!Number.isFinite(p.valor) || p.valor <= 0) {
+    return `Informe um valor maior que zero em ${regra.rotulo}.`;
+  }
+
+  if (!regra.exigeAdquirente) {
+    if (p.adquirenteId) return `${regra.rotulo} não usa maquininha. Remova a maquininha da linha.`;
+    if (p.forma === "FIADO") {
+      const n = p.parcelas ?? 1;
+      if (!Number.isInteger(n) || n < 1 || n > LIMITE_PARCELAS_FIADO) {
+        return `O Fiado deve ter de 1 a ${LIMITE_PARCELAS_FIADO} parcelas.`;
+      }
+      return null;
+    }
+    if ((p.parcelas ?? 1) !== 1) return `${regra.rotulo} é sempre em 1 parcela.`;
+    return null;
+  }
+
+  // Cartões. Uma linha de dinheiro absorvida pelo troco não chega aqui (não é cartão).
+  if (valorAplicado <= 0) return null;
+  const cartao = cartaoDaForma(p.forma)!;
+  if (!p.adquirenteId) return `Escolha a maquininha do pagamento em ${regra.rotulo}.`;
+  const adquirente = encontrarAdquirente(adquirentes, p.adquirenteId);
+  if (!adquirente) {
+    return `A maquininha escolhida em ${regra.rotulo} não está mais disponível. Escolha outra.`;
+  }
+  if (!suportaModalidade(adquirente, cartao)) {
+    return `A maquininha ${adquirente.nome} não aceita ${cartao === "credito" ? "crédito" : "débito"}.`;
+  }
+  if (cartao === "debito") {
+    if ((p.parcelas ?? 1) !== 1) return "Cartão de débito é sempre em 1 parcela.";
+    return null;
+  }
+  if (!parcelasPermitidas(adquirente).includes(p.parcelas ?? 0)) {
+    return `Escolha o parcelamento do pagamento em ${regra.rotulo}.`;
+  }
+  return null;
 }
 
 /**
- * NÃO é regra de negócio: as parcelas oferecidas ao operador vêm sempre da
- * configuração da adquirente (ver src/lib/adquirente.ts). Este helper existe
- * apenas como utilitário genérico de lista e não é usado no fluxo de crédito.
+ * Problema que impede conferir a venda, em linguagem da vendedora — ou null.
+ * Ordem: cada linha (código, valor, maquininha, parcelas) → no máximo um FIADO →
+ * soma exata (nem a menos, nem a mais além do troco do dinheiro) → FIADO com cliente.
  */
-export const MAX_PARCELAS_PADRAO = 12;
+export function validarPagamentos(
+  pagamentos: LinhaPagamento[],
+  total: number,
+  adquirentes: PdvAdquirente[],
+  temCliente = false,
+): string | null {
+  const aplicados = aplicarTroco(pagamentos, total);
+  for (const p of aplicados) {
+    const problema = problemaDaLinha(p, p.valorAplicado, adquirentes);
+    if (problema) return problema;
+  }
 
-export function opcoesParcelas(maximo = MAX_PARCELAS_PADRAO): number[] {
-  const limite = Math.max(1, Math.floor(maximo));
-  return Array.from({ length: limite }, (_, i) => i + 1);
+  if (pagamentos.filter((p) => p.forma === "FIADO").length > 1) return MENSAGEM_FIADO_DUPLICADO;
+
+  const cobertura = pagamentos.reduce((soma, p) => soma + centavos(p.valor), 0);
+  const falta = centavos(total) - cobertura;
+  if (falta > 0) return mensagemFaltaReceber(falta / 100);
+  const { excedente } = calcularTroco(pagamentos, total);
+  if (excedente > 0) return mensagemExcedente(excedente);
+
+  if (pagamentos.some((p) => p.forma === "FIADO") && !temCliente) {
+    return MENSAGEM_FIADO_SEM_CLIENTE;
+  }
+  return null;
 }
 
-/** Pagamento pronto para POST /pdv/vendas — só os campos que o DTO aceita. */
+// ---------------------------------------------------------------------------
+// Payload de POST /pdv/vendas
+// ---------------------------------------------------------------------------
+
+/**
+ * Linha de `pagamentos` de POST /pdv/vendas — exatamente `PagamentoVendaPdvDto`
+ * (Fase 5.1): `forma` (código), `valor`, `parcelas`, `adquirenteId`. Não existe
+ * `modalidade` (o Backend a deriva da forma) nem `totalParcelas` (as parcelas do
+ * saldo vão na própria linha FIADO).
+ */
 export interface PdvPagamentoParaEnvio {
-  forma: string;
+  forma: CodigoFormaPagamento;
   valor: number;
   parcelas?: number | undefined;
-  /** Só em débito/crédito (exige `adquirenteId`). */
-  modalidade?: PdvModalidadeCartao | undefined;
   adquirenteId?: string | undefined;
 }
 
-export interface PdvPagamentosParaEnvio {
-  pagamentos: PdvPagamentoParaEnvio[];
-  /** Quantidade de parcelas para o saldo pendente (Fiado), quando houver. */
-  totalParcelas?: number | undefined;
-}
-
 /**
- * Traduz as linhas de pagamento do estado local para o que POST /pdv/vendas
- * aceita. A linha "Fiado" NUNCA é enviada como pagamento: ela representa
- * saldo NÃO recebido no ato, não dinheiro de verdade. O backend já calcula
- * `valorPendente` (valorFinal − soma dos pagamentos reais enviados) e gera as
- * parcelas a partir de `totalParcelas` — enviar a linha Fiado como pagamento
- * faria o backend registrar a venda como totalmente paga.
- *
- * Dinheiro com troco: envia o valor APLICADO (recebido − troco), nunca o
- * recebido — o backend recusa pagamentos que somem mais que o valor final
- * ("A soma dos pagamentos não pode exceder o valor final"). O troco nunca vai
- * no payload. Linhas que ficam com valor zero não são enviadas (o DTO exige
- * valor positivo).
+ * Traduz as linhas da tela para o payload. As linhas somam EXATAMENTE o total:
+ *  - DINHEIRO vai pelo valor APLICADO (recebido − troco); o troco nunca vai, e
+ *    uma linha de dinheiro inteira absorvida pelo troco não é enviada;
+ *  - PIX: só forma e valor;
+ *  - CARTAO_DE_DEBITO: adquirente e 1 parcela;
+ *  - CARTAO_DE_CREDITO: adquirente e as parcelas escolhidas;
+ *  - FIADO: o saldo que a cliente fica devendo, com as parcelas (1 a 12) — é a
+ *    própria linha, não um pagamento recebido.
+ * Campos são montados um a um: nada além do DTO vai no corpo.
  */
 export function montarPagamentosParaEnvio(
-  pagamentos: Array<{
-    forma: string;
-    valor: number;
-    parcelas?: number | undefined;
-    adquirenteId?: string | undefined;
-  }>,
+  pagamentos: LinhaPagamento[],
   total: number,
-): PdvPagamentosParaEnvio {
-  const reais = aplicarTroco(pagamentos, total).filter(
-    (p) => !formaEhFiado(p.forma) && p.valorAplicado > 0,
-  );
-  const linhaFiado = pagamentos.find((p) => formaEhFiado(p.forma));
-
-  return {
-    pagamentos: reais.map((p) => {
-      const modalidade = modalidadeCartao(p.forma);
-      // Cartão: modalidade + adquirenteId reais (da lista da API). Débito é
-      // sempre 1x no backend — `parcelas` só vai no crédito, onde é obrigatório.
-      if (modalidade) {
-        return {
-          forma: p.forma,
-          valor: p.valorAplicado,
-          modalidade,
-          adquirenteId: p.adquirenteId,
-          ...(modalidade === "credito" && p.parcelas ? { parcelas: p.parcelas } : {}),
-        };
+): PdvPagamentoParaEnvio[] {
+  return aplicarTroco(pagamentos, total)
+    .filter((p) => p.valorAplicado > 0)
+    .map((p): PdvPagamentoParaEnvio => {
+      const base = { forma: p.forma, valor: p.valorAplicado };
+      switch (p.forma) {
+        case "CARTAO_DE_DEBITO":
+          return { ...base, adquirenteId: p.adquirenteId, parcelas: 1 };
+        case "CARTAO_DE_CREDITO":
+          return { ...base, adquirenteId: p.adquirenteId, parcelas: p.parcelas };
+        case "FIADO":
+          return { ...base, parcelas: p.parcelas ?? 1 };
+        default:
+          return base;
       }
-      return {
-        forma: p.forma,
-        valor: p.valorAplicado,
-        ...(p.parcelas ? { parcelas: p.parcelas } : {}),
-      };
-    }),
-    ...(linhaFiado?.parcelas ? { totalParcelas: linhaFiado.parcelas } : {}),
-  };
+    });
 }

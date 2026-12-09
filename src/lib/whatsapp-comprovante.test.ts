@@ -42,7 +42,7 @@ function venda(extra: Partial<PdvVendaCriada> = {}): PdvVendaCriada {
     valorFinal: 638.9,
     valorPago: 238.9,
     valorPendente: 400,
-    pagamentos: [{ forma: "PIX", valor: 238.9, parcelas: 1, modalidade: null }],
+    pagamentos: [{ forma: "PIX", valor: 238.9, parcelas: 1 }],
     parcelas: [{ numero: 1, total: 1, valor: 400, vencimento: "2027-01-06T15:00:00.000Z" }],
     ...extra,
   };

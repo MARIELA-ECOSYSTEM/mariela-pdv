@@ -5,8 +5,11 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { PdvPagamentosPort } from "@/services/ports";
+import { REGRAS_FORMA } from "@/lib/pagamento";
 import type { PdvAdquirente } from "@/types/adquirente";
 import { OPCOES_CARREGANDO, carregarOpcoesPagamento } from "./useOpcoesPagamento";
+
+const FORMAS = Object.values(REGRAS_FORMA);
 
 const ADQ: PdvAdquirente = {
   id: "adq-real-1",
@@ -16,7 +19,7 @@ const ADQ: PdvAdquirente = {
 
 function porta(over: Partial<PdvPagamentosPort> = {}): PdvPagamentosPort {
   return {
-    listarFormas: vi.fn(async () => ["Dinheiro", "PIX"]),
+    listarFormas: vi.fn(async () => FORMAS),
     listarAdquirentes: vi.fn(async () => [ADQ]),
     ...over,
   };
@@ -34,17 +37,14 @@ describe("carregamento das opções de pagamento", () => {
     const p = porta();
     const opcoes = await carregarOpcoesPagamento(p);
 
-    expect(opcoes.formas).toEqual({ estado: "success", dados: ["Dinheiro", "PIX"] });
+    expect(opcoes.formas).toEqual({ estado: "success", dados: FORMAS });
     expect(opcoes.adquirentes).toEqual({ estado: "success", dados: [ADQ] });
     expect(p.listarFormas).toHaveBeenCalledTimes(1);
     expect(p.listarAdquirentes).toHaveBeenCalledTimes(1);
   });
 
-  it("listas vazias ficam vazias com sucesso (a tela mostra a orientação)", async () => {
-    const opcoes = await carregarOpcoesPagamento(
-      porta({ listarFormas: async () => [], listarAdquirentes: async () => [] }),
-    );
-    expect(opcoes.formas).toEqual({ estado: "success", dados: [] });
+  it("nenhuma adquirente fica vazia com sucesso (a tela orienta configurar no Backoffice)", async () => {
+    const opcoes = await carregarOpcoesPagamento(porta({ listarAdquirentes: async () => [] }));
     expect(opcoes.adquirentes).toEqual({ estado: "success", dados: [] });
   });
 

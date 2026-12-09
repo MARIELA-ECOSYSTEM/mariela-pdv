@@ -46,7 +46,7 @@ function venda(extra: Partial<PdvVendaCriada> = {}): PdvVendaCriada {
     valorPendente: 0,
     formaPagamento: "PIX",
     totalParcelas: 1,
-    pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1, modalidade: null }],
+    pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1 }],
     parcelas: [],
     ...extra,
   };
@@ -161,13 +161,26 @@ describe("modelo do comprovante", () => {
     const m = montarModeloComprovante(
       venda({
         pagamentos: [
-          { forma: "Dinheiro", valor: 40, parcelas: 1, modalidade: null },
-          { forma: "Cartão de Crédito", valor: 60, parcelas: 3, modalidade: "credito" },
+          { forma: "DINHEIRO", valor: 40, parcelas: 1 },
+          { forma: "CARTAO_DE_CREDITO", valor: 60, parcelas: 3 },
         ],
       }),
     )!;
-    expect(m.pagamentos.map((p) => p.rotulo)).toEqual(["Dinheiro", "Cartão de Crédito · 3x"]);
+    expect(m.pagamentos.map((p) => p.rotulo)).toEqual(["Dinheiro", "Cartão de crédito · 3x"]);
     expect(m.pagamentos.map((p) => p.valor)).toEqual([40, 60]);
+  });
+
+  it("Fase 5.2: código → rótulo oficial; texto antigo (forma antiga) fica como foi gravado", () => {
+    const m = montarModeloComprovante(
+      venda({
+        pagamentos: [
+          { forma: "PIX", valor: 10, parcelas: 1 },
+          { forma: "CARTAO_DE_DEBITO", valor: 20, parcelas: 1 },
+          { forma: "Vale-presente", valor: 70, parcelas: 1 },
+        ],
+      }),
+    )!;
+    expect(m.pagamentos.map((p) => p.rotulo)).toEqual(["PIX", "Cartão de débito", "Vale-presente"]);
   });
 
   it("pagamento parcial + Fiado: situação parcial, saldo e parcelas com vencimento", () => {
@@ -182,7 +195,7 @@ describe("modelo do comprovante", () => {
         valorPago: 40,
         valorPendente: 60,
         totalParcelas: 2,
-        pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1, modalidade: null }],
+        pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1 }],
         parcelas,
       }),
     )!;
@@ -253,6 +266,8 @@ describe("cópias guardadas", () => {
 
     expect(copia).not.toHaveProperty("historico");
     expect(copia.pagamentos?.[0]).not.toHaveProperty("tarifaAplicada");
+    // Fase 5.2: a modalidade da resposta não é usada pelo comprovante (a forma já diz tudo).
+    expect(copia.pagamentos?.[0]).not.toHaveProperty("modalidade");
     resposta.itens![0]!.subtotal = 1;
     resposta.pagamentos![0]!.valor = 1;
     expect(copia.itens?.[0]?.subtotal).toBe(100);

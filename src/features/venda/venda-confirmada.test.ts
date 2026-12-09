@@ -39,7 +39,7 @@ const VENDA: PdvVendaCriada = {
   valorFinal: 100,
   valorPago: 100,
   valorPendente: 0,
-  pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1, modalidade: null }],
+  pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1 }],
   parcelas: [],
 };
 
