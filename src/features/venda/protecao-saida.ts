@@ -22,13 +22,14 @@ export const MENSAGEM_SAIDA_DESCONHECIDA =
   "Há uma venda sem confirmação. Abra a conferência e toque em “Tentar novamente” para confirmá-la antes de sair — sair agora pode fazer a venda ser registrada em dobro.";
 
 export const MENSAGEM_SAIDA_CONFLITO =
-  "A tentativa anterior desta venda já foi registrada com outros itens. Resolva esta venda (confira no Backoffice ou registre os itens atuais como nova venda) antes de sair.";
+  "Esta venda já foi registrada com outros dados. Resolva esta venda (confira no Backoffice ou registre a tela atual como nova venda) antes de sair.";
 
 /** Motivo para NÃO sair agora; `null` = pode sair. */
 export function motivoBloqueioSaida(tentativa: PdvVendaTentativa | null): string | null {
   if (!tentativa) return null;
   if (tentativa.estado === "processando") return MENSAGEM_SAIDA_ENVIANDO;
-  if (tentativa.estado === "concluida") return null;
+  // Venda registrada (inclusive com pagamento divergente, já exibido): nada pendente desta chave.
+  if (tentativa.estado === "concluida" || tentativa.estado === "registrada_divergente") return null;
   if (tentativa.estado === "conflito" || tentativa.pendencia === "conflito") {
     return MENSAGEM_SAIDA_CONFLITO;
   }

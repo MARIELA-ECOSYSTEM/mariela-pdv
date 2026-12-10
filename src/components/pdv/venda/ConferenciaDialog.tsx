@@ -96,8 +96,10 @@ export function ConferenciaDialog({
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-primary" />
               <p>
                 A tentativa anterior desta venda ficou <strong>sem confirmação</strong>. Finalizar
-                agora usa a mesma tentativa: se ela já tiver sido registrada, o sistema{" "}
-                <strong>não registra de novo</strong>.
+                repete <strong>exatamente a venda enviada antes</strong>: se ela já tiver sido
+                registrada, o sistema <strong>não registra de novo</strong>. Se você alterou itens,
+                cliente, descontos ou pagamentos, nada será enviado antes de você decidir o que
+                fazer.
               </p>
             </div>
           )}
@@ -109,10 +111,10 @@ export function ConferenciaDialog({
             >
               <p className="flex items-start gap-2 font-medium text-destructive">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />A tentativa anterior desta venda
-                JÁ FOI registrada, com outros itens.
+                JÁ FOI registrada, com outros dados.
               </p>
               <p className="text-muted-foreground">
-                Confira a venda anterior no Backoffice. Os itens abaixo ainda NÃO foram vendidos. Só
+                Confira a venda anterior no Backoffice. A venda abaixo ainda NÃO foi registrada. Só
                 registre como nova venda se a cliente está levando estes itens além da venda
                 anterior.
               </p>

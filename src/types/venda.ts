@@ -25,10 +25,39 @@ export interface PdvPagamentoLinha {
  * - `erro`: o backend RESPONDEU recusando (4xx) — a venda comprovadamente não foi criada.
  * - `desconhecida`: sem resposta conclusiva (timeout, rede, 5xx) — a venda PODE ter sido criada.
  * - `conflito`: o backend informou que esta idempotencyKey já registrou uma venda
- *   DIFERENTE — ou seja, a tentativa anterior FOI registrada.
+ *   com dados DIFERENTES — ou seja, a tentativa anterior FOI registrada (409
+ *   `IDEMPOTENCY_KEY_CONFLICT`, com a venda gravada em `vendaRegistrada`).
+ * - `alterada` (Correção D1): a vendedora mudou a venda depois de uma tentativa
+ *   sem confirmação — NADA foi enviado; ela decide entre repetir a original ou
+ *   registrar a tela como nova venda.
+ * - `registrada_divergente` (Correção D1): o backend devolveu como registrada uma
+ *   venda cujos pagamentos não correspondem aos enviados — nunca "concluída".
  */
 export type PdvVendaEstado =
-  "rascunho" | "processando" | "em_pagamento" | "concluida" | "erro" | "desconhecida" | "conflito";
+  | "rascunho"
+  | "processando"
+  | "em_pagamento"
+  | "concluida"
+  | "erro"
+  | "desconhecida"
+  | "conflito"
+  | "alterada"
+  | "registrada_divergente";
+
+/**
+ * Correção D1 — resumo da venda JÁ gravada sob a chave, enviado pelo backend no
+ * 409 `IDEMPOTENCY_KEY_CONFLICT` (`detalhes.vendaRegistrada`). Só leitura.
+ */
+export interface PdvVendaRegistradaResumo {
+  codigo: string;
+  formaPagamento?: string | undefined;
+  valorFinal?: number | undefined;
+  valorPago?: number | undefined;
+  valorPendente?: number | undefined;
+  parcelasFiado?: number | undefined;
+  clienteNome?: string | undefined;
+  pagamentos: Array<{ forma: string; valor: number }>;
+}
 
 /**
  * Corpo de POST /api/v1/pdv/vendas (espelha CriarVendaPdvDto).
@@ -101,6 +130,7 @@ export interface PdvVendaPagamentoRegistrado {
   forma: string;
   valor: number;
   parcelas?: number | undefined;
+  adquirenteId?: string | null | undefined;
   dataPagamento?: string | undefined;
 }
 
@@ -162,6 +192,13 @@ export interface PdvVendaTentativa {
   /** Reutilizada em TODA repetição da mesma intenção de venda (ver controle-venda.ts). */
   idempotencyKey: string;
   estado: PdvVendaEstado;
+  /**
+   * Correção D1 — cópia do corpo ENVIADO no primeiro envio desta chave. Todo
+   * reenvio com a mesma chave manda exatamente este payload (nunca a tela editada).
+   */
+  payloadOriginal?: PdvVendaPayload | undefined;
+  /** Correção D1 — a venda já gravada sob a chave, quando o backend a informa no 409. */
+  vendaRegistrada?: PdvVendaRegistradaResumo | undefined;
   mensagemErro?: string | undefined;
   itens?: PdvItemCarrinho[] | undefined;
   /** Total calculado no cliente apenas para exibição. */

@@ -8,7 +8,10 @@ import { PdvHttpError } from "@/services/api/client";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
 import { criarControleVenda } from "./controle-venda";
 
-const PAYLOAD = { itens: [], pagamentos: [] } as unknown as PdvVendaPayload;
+const PAYLOAD = {
+  itens: [],
+  pagamentos: [{ forma: "PIX", valor: 100 }],
+} as unknown as PdvVendaPayload;
 const CLIENTE = {
   id: "c1",
   codigo: "CLI-0001",

@@ -42,11 +42,17 @@ export interface PdvRequestOptions extends Omit<RequestInit, "body"> {
 export class PdvHttpError extends Error implements PdvApiError {
   status?: number | undefined;
   code?: string | undefined;
-  constructor(message: string, status?: number, code?: string) {
+  /**
+   * Correção D1 — `detalhes` do envelope de erro do backend, quando vier (ex.:
+   * a venda já gravada num 409 `IDEMPOTENCY_KEY_CONFLICT`). Só leitura.
+   */
+  detalhes?: Record<string, unknown> | undefined;
+  constructor(message: string, status?: number, code?: string, detalhes?: Record<string, unknown>) {
     super(message);
     this.name = "PdvHttpError";
     this.status = status;
     this.code = code;
+    this.detalhes = detalhes;
   }
 }
 
@@ -211,18 +217,28 @@ export async function pdvRequest<T>(path: string, options: PdvRequestOptions = {
     if (!res.ok) {
       let code: string | undefined;
       let mensagemEspecifica: string | undefined;
+      let detalhes: Record<string, unknown> | undefined;
       try {
         const data = (await res.json()) as {
           code?: string;
           message?: string;
           errors?: Array<{ message?: string }>;
+          detalhes?: unknown;
         };
         code = data?.code;
         mensagemEspecifica = mensagemDoBackend(res.status, data);
+        if (res.status < 500 && data?.detalhes && typeof data.detalhes === "object") {
+          detalhes = data.detalhes as Record<string, unknown>;
+        }
       } catch {
         /* resposta sem corpo JSON */
       }
-      throw new PdvHttpError(mensagemEspecifica ?? mensagemOperacional(res.status), res.status, code);
+      throw new PdvHttpError(
+        mensagemEspecifica ?? mensagemOperacional(res.status),
+        res.status,
+        code,
+        detalhes,
+      );
     }
 
     if (res.status === 204) return undefined as T;

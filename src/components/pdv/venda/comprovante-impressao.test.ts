@@ -112,7 +112,13 @@ function tentativa(extra: Partial<PdvVendaTentativa> = {}): PdvVendaTentativa {
 }
 
 function abrirComprovante(t: PdvVendaTentativa = tentativa()) {
-  const cb = { onVoltarAoCarrinho: vi.fn(), onNovaVenda: vi.fn(), onTentarNovamente: vi.fn() };
+  const cb = {
+    onVoltarAoCarrinho: vi.fn(),
+    onNovaVenda: vi.fn(),
+    onTentarNovamente: vi.fn(),
+    onRepetirOriginal: vi.fn(),
+    onRegistrarTelaComoNova: vi.fn(),
+  };
   renderizar(createElement(VendaDialog, { tentativa: t, ...cb }));
   clicar(sel("abrir"));
   return cb;
@@ -420,10 +426,13 @@ describe("integridade da venda ao imprimir", () => {
     const enviar = vi.fn().mockResolvedValue(venda());
     let n = 0;
     const controle = criarControleVenda({ enviar, gerarChave: () => `chave-${++n}` });
-    await controle.finalizar({ itens: [], pagamentos: [] } as unknown as PdvVendaPayload, {
-      itens: [],
-      total: 100,
-    });
+    await controle.finalizar(
+      { itens: [], pagamentos: [{ forma: "PIX", valor: 100 }] } as unknown as PdvVendaPayload,
+      {
+        itens: [],
+        total: 100,
+      },
+    );
     const t = controle.tentativa!;
     const antes = structuredClone(t);
 

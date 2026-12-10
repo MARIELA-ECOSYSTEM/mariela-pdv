@@ -2,9 +2,9 @@
  * Testes SIMULADOS (sem backend real): o controle de venda roda sobre o
  * `vendasApi`/`PdvApiClient` reais, e o `fetch` é substituído por um backend
  * falso que reproduz a idempotência de `VendasService.criar`:
- *   - mesma chave + mesmos itens → devolve a venda já registrada;
- *   - mesma chave + itens diferentes → 409 "Esta idempotencyKey já foi usada
- *     para registrar uma venda diferente..." (texto real do backend).
+ *   - mesma chave + MESMA operação → devolve a venda já registrada;
+ *   - mesma chave + qualquer dado diferente (itens, pagamentos…) → 409
+ *     `IDEMPOTENCY_KEY_CONFLICT`, com a venda gravada (Correção D1).
  * A "perda de resposta" simula o pior caso: o backend REGISTRA a venda e a
  * resposta não chega ao PDV (timeout/queda de rede).
  */
@@ -15,7 +15,13 @@ import { montarPagamentosParaEnvio } from "@/lib/pagamento";
 import { PdvHttpError, _resetRefreshState } from "@/services/api/client";
 import { vendasApi } from "@/services/api/vendas.api";
 import type { PdvVendaPayload, PdvVendaTentativa } from "@/types/venda";
-import { classificarFalhaVenda, criarControleVenda, type ResumoVenda } from "./controle-venda";
+import {
+  classificarFalhaVenda,
+  criarControleVenda,
+  mesmoPayload,
+  pagamentosConferem,
+  type ResumoVenda,
+} from "./controle-venda";
 
 type Falha = "perde-resposta" | "rede-antes" | "erro-500-antes" | "estoque";
 
@@ -38,7 +44,15 @@ function erroDeRede() {
 }
 
 function criarBackendSimulado() {
-  const vendas = new Map<string, { id: string; assinatura: string }>();
+  const vendas = new Map<
+    string,
+    {
+      id: string;
+      assinatura: string;
+      pagamentos: Array<{ forma: string; valor: number }>;
+      fiado: { valor: number; parcelas?: number } | undefined;
+    }
+  >();
   const corpos: CorpoVenda[] = [];
   const falhas: Falha[] = [];
 
@@ -63,28 +77,62 @@ function criarBackendSimulado() {
       );
     }
 
-    const assinatura = JSON.stringify(
-      corpo.itens.map((i) => [i.produtoId, i.varianteId, i.quantidade]),
-    );
+    // Correção D1 — como o backend corrigido: a impressão digital é a operação INTEIRA (tudo menos a chave).
+    const { idempotencyKey: _chave, ...operacao } = corpo;
+    const assinatura = JSON.stringify(operacao);
     const existente = vendas.get(corpo.idempotencyKey);
     if (existente && existente.assinatura !== assinatura) {
       return resposta(
         {
-          code: "CONFLICT",
+          statusCode: 409,
+          code: "IDEMPOTENCY_KEY_CONFLICT",
           message:
-            "Esta idempotencyKey já foi usada para registrar uma venda diferente. Gere uma nova chave para esta operação.",
+            "Esta chave de idempotência já foi usada para registrar uma venda com dados diferentes. Nada foi registrado agora.",
+          errors: [],
+          detalhes: {
+            vendaRegistrada: {
+              codigo: `VND-${existente.id}`,
+              formaPagamento: existente.pagamentos[0]?.forma ?? "FIADO",
+              valorFinal: 89.9,
+              valorPendente: existente.fiado?.valor ?? 0,
+              parcelasFiado: existente.fiado ? (existente.fiado.parcelas ?? 1) : 0,
+              pagamentos: existente.pagamentos,
+            },
+          },
         },
         409,
       );
     }
-    const venda = existente ?? { id: `venda-${vendas.size + 1}`, assinatura };
+    const venda = existente ?? {
+      id: `venda-${vendas.size + 1}`,
+      assinatura,
+      pagamentos: corpo.pagamentos
+        .filter((p) => p.forma !== "FIADO")
+        .map((p) => ({ forma: p.forma, valor: p.valor })),
+      fiado: corpo.pagamentos.find((p) => p.forma === "FIADO") as
+        { valor: number; parcelas?: number } | undefined,
+    };
     vendas.set(corpo.idempotencyKey, venda);
 
     // A venda FOI registrada, mas a resposta se perde no caminho.
     if (falha === "perde-resposta") throw erroDeRede();
 
     return resposta({
-      data: { id: venda.id, codigo: `VND-${venda.id}`, valorFinal: 89.9, status: "concluida" },
+      data: {
+        id: venda.id,
+        codigo: `VND-${venda.id}`,
+        valorFinal: 89.9,
+        status: "concluida",
+        pagamentos: venda.pagamentos,
+        parcelas: venda.fiado
+          ? Array.from({ length: venda.fiado.parcelas ?? 1 }, (_, i) => ({
+              numero: i + 1,
+              total: venda.fiado!.parcelas ?? 1,
+              valor: 1,
+              vencimento: "2027-01-01T00:00:00.000Z",
+            }))
+          : [],
+      },
     });
   });
 
@@ -231,33 +279,32 @@ describe("idempotência da venda", () => {
     expect(backend.vendas.size).toBe(1);
   });
 
-  it("carrinho editado depois de uma venda registrada sem confirmação: o backend acusa conflito e NÃO cria segunda venda", async () => {
+  it("Correção D1 — carrinho editado depois de uma venda sem confirmação: NADA é enviado com a chave antiga; o estado pede a decisão", async () => {
     const controle = novoControle();
     backend.falhas.push("perde-resposta");
     await controle.finalizar(payload(1), RESUMO);
     controle.voltarAoCarrinho();
 
-    // Vendedora altera a quantidade e finaliza de novo: mesma chave.
-    await controle.finalizar(payload(2), RESUMO);
-
-    expect(controle.tentativa).toMatchObject({ estado: "conflito", pendencia: "conflito" });
-    expect(controle.tentativa?.mensagemErro).toMatch(/JÁ FOI registrada/);
-    expect(backend.vendas.size).toBe(1);
-
-    // Reenviar fica bloqueado até a decisão consciente.
-    controle.voltarAoCarrinho();
+    // Vendedora altera a quantidade e finaliza de novo.
     expect(controle.finalizar(payload(2), RESUMO)).toBeNull();
-    expect(controle.iniciarNovaVenda()).toBe(false);
+
+    expect(controle.tentativa).toMatchObject({
+      estado: "alterada",
+      pendencia: "desconhecida",
+      idempotencyKey: "chave-1",
+    });
+    expect(controle.tentativa?.mensagemErro).toMatch(/PODE ter sido registrada/);
+    expect(backend.corpos).toHaveLength(1); // nenhum segundo envio
     expect(backend.vendas.size).toBe(1);
+    expect(controle.iniciarNovaVenda()).toBe(false); // ainda sem resolução
   });
 
-  it("chave só é renovada por decisão consciente após conflito", async () => {
+  it("Correção D1 — registrar a tela alterada como NOVA venda só por decisão explícita, com chave nova", async () => {
     const controle = novoControle();
     backend.falhas.push("perde-resposta");
     await controle.finalizar(payload(1), RESUMO);
     controle.voltarAoCarrinho();
-    await controle.finalizar(payload(2), RESUMO);
-    controle.voltarAoCarrinho();
+    controle.finalizar(payload(2), RESUMO); // → alterada, nada enviado
 
     expect(controle.registrarComoNovaVenda()).toBe(true);
     expect(controle.tentativa).toBeNull();
@@ -265,6 +312,26 @@ describe("idempotência da venda", () => {
     await controle.finalizar(payload(2), RESUMO);
     expect(controle.tentativa).toMatchObject({ estado: "concluida", idempotencyKey: "chave-2" });
     expect(backend.vendas.size).toBe(2);
+  });
+
+  it("chave só é renovada por decisão consciente após conflito (409 IDEMPOTENCY_KEY_CONFLICT)", async () => {
+    const controle = novoControle();
+    // Uma venda com a chave-1 já existe no backend com OUTRO pagamento (ex.: caixa trocado entre tentativas).
+    backend.vendas.set("chave-1", {
+      id: "venda-x",
+      assinatura: "outra-operacao",
+      pagamentos: [{ forma: "PIX", valor: 89.9 }],
+      fiado: undefined,
+    });
+    await controle.finalizar(payload(1, [{ forma: "DINHEIRO", valor: 89.9 }]), RESUMO);
+    expect(controle.tentativa).toMatchObject({ estado: "conflito", pendencia: "conflito" });
+    controle.voltarAoCarrinho();
+    expect(controle.finalizar(payload(1, [{ forma: "DINHEIRO", valor: 89.9 }]), RESUMO)).toBeNull();
+    expect(controle.repetirOriginal()).toBeNull();
+
+    expect(controle.registrarComoNovaVenda()).toBe(true);
+    await controle.finalizar(payload(1, [{ forma: "DINHEIRO", valor: 89.9 }]), RESUMO);
+    expect(controle.tentativa).toMatchObject({ estado: "concluida", idempotencyKey: "chave-2" });
   });
 
   it("registrarComoNovaVenda é recusado sem conflito (ex.: resultado apenas desconhecido)", async () => {
@@ -462,5 +529,216 @@ describe("classificarFalhaVenda", () => {
       new PdvHttpError("Esta idempotencyKey já foi usada para registrar uma venda diferente.", 409),
     );
     expect(mensagem).not.toMatch(/idempotency/i);
+  });
+});
+
+describe("Correção D1 (Fase 5.4, F06) — uma chave só viaja com o payload ORIGINAL", () => {
+  const PIX = [{ forma: "PIX" as const, valor: 89.9 }];
+  const DINHEIRO = [{ forma: "DINHEIRO" as const, valor: 89.9 }];
+
+  it("F06: venda em PIX com resposta perdida; a vendedora troca para DINHEIRO; nada é reenviado com a chave; resolver repete o PIX e mostra o PIX gravado", async () => {
+    const controle = novoControle();
+    backend.falhas.push("perde-resposta");
+
+    // 1-3. Envia em PIX; o backend registra e a resposta se perde → sem confirmação.
+    await controle.finalizar(payload(1, PIX), RESUMO);
+    expect(controle.tentativa).toMatchObject({ estado: "desconhecida", idempotencyKey: "chave-1" });
+    expect(backend.vendas.size).toBe(1);
+
+    // 4-5. Tenta finalizar com DINHEIRO: a chave original NÃO é reutilizada com o novo pagamento.
+    controle.voltarAoCarrinho();
+    expect(controle.finalizar(payload(1, DINHEIRO), RESUMO)).toBeNull();
+    expect(controle.tentativa?.estado).toBe("alterada");
+    expect(backend.corpos).toHaveLength(1);
+    expect(backend.corpos.some((c) => c.pagamentos[0]?.forma === "DINHEIRO")).toBe(false);
+
+    // 6. Resolve a tentativa pendente: repete a venda ORIGINAL (mesma chave, mesmo corpo).
+    await controle.repetirOriginal();
+    expect(backend.corpos).toHaveLength(2);
+    expect(backend.corpos[1]).toEqual(backend.corpos[0]);
+
+    // 7. A interface recebe a forma realmente gravada: PIX.
+    expect(controle.tentativa?.estado).toBe("concluida");
+    expect(controle.tentativa?.vendaConfirmada?.pagamentos).toEqual([
+      { forma: "PIX", valor: 89.9 },
+    ]);
+    expect(backend.vendas.size).toBe(1);
+  });
+
+  it("retry idêntico após perda de resposta reaproveita chave e corpo; uma única venda", async () => {
+    const controle = novoControle();
+    backend.falhas.push("perde-resposta");
+    await controle.finalizar(payload(1, PIX), RESUMO);
+    await controle.repetirOriginal();
+    expect(backend.corpos.map((c) => c.idempotencyKey)).toEqual(["chave-1", "chave-1"]);
+    expect(backend.corpos[1]).toEqual(backend.corpos[0]);
+    expect(controle.tentativa?.estado).toBe("concluida");
+    expect(backend.vendas.size).toBe(1);
+  });
+
+  it("rede recusada ANTES de registrar e HTTP 503: resultado desconhecido; o retry manda o original; uma venda", async () => {
+    for (const falha of ["rede-antes", "erro-500-antes"] as const) {
+      backend = criarBackendSimulado();
+      vi.stubGlobal("fetch", backend.fetchMock);
+      const controle = novoControle();
+      backend.falhas.push(falha);
+      await controle.finalizar(payload(1, PIX), RESUMO);
+      expect(controle.tentativa?.estado).toBe("desconhecida");
+      await controle.repetirOriginal();
+      expect(controle.tentativa?.estado).toBe("concluida");
+      expect(backend.vendas.size).toBe(1);
+      expect(new Set(backend.corpos.map((c) => JSON.stringify(c))).size).toBe(1);
+    }
+  });
+
+  it("o original é uma CÓPIA: mexer no objeto da tela depois do envio não muda o que é reenviado", async () => {
+    const controle = novoControle();
+    backend.falhas.push("perde-resposta");
+    const tela = payload(1, [{ forma: "PIX", valor: 89.9 }]);
+    await controle.finalizar(tela, RESUMO);
+    tela.pagamentos[0]!.forma = "DINHEIRO";
+    tela.itens[0]!.quantidade = 5;
+    await controle.repetirOriginal();
+    expect(backend.corpos[1]).toEqual(backend.corpos[0]);
+    expect(backend.corpos[1]!.pagamentos[0]!.forma).toBe("PIX");
+  });
+
+  it("recusa definitiva (4xx, nada criado) e venda corrigida: tentativa NOVA com chave nova", async () => {
+    const controle = novoControle();
+    backend.falhas.push("estoque");
+    await controle.finalizar(payload(2, PIX), RESUMO);
+    expect(controle.tentativa).toMatchObject({ estado: "erro", idempotencyKey: "chave-1" });
+    expect(controle.tentativa?.pendencia).toBeUndefined();
+
+    controle.voltarAoCarrinho();
+    await controle.finalizar(payload(1, PIX), RESUMO);
+    expect(controle.tentativa).toMatchObject({ estado: "concluida", idempotencyKey: "chave-2" });
+    expect(backend.vendas.size).toBe(1);
+  });
+
+  it("HTTP 409 IDEMPOTENCY_KEY_CONFLICT: estado `conflito`, nunca `concluida`, com a venda GRAVADA (forma e valores)", async () => {
+    backend.vendas.set("chave-1", {
+      id: "venda-x",
+      assinatura: "outra",
+      pagamentos: [{ forma: "PIX", valor: 89.9 }],
+      fiado: undefined,
+    });
+    const controle = novoControle();
+    await controle.finalizar(payload(1, DINHEIRO), RESUMO);
+    expect(controle.tentativa?.estado).toBe("conflito");
+    expect(controle.tentativa?.vendaRegistrada).toMatchObject({
+      codigo: "VND-venda-x",
+      formaPagamento: "PIX",
+      valorFinal: 89.9,
+      pagamentos: [{ forma: "PIX", valor: 89.9 }],
+    });
+    expect(controle.tentativa?.vendaConfirmada).toBeUndefined();
+    expect(controle.tentativa?.mensagemErro).not.toMatch(/idempotency/i);
+  });
+
+  it("defesa contra backend que devolve OUTRO pagamento como sucesso: `registrada_divergente`, nunca `concluida`", async () => {
+    const enviar = vi.fn().mockResolvedValue({
+      id: "v1",
+      codigo: "VND-1",
+      valorFinal: 89.9,
+      pagamentos: [{ forma: "PIX", valor: 89.9 }],
+      parcelas: [],
+    });
+    const controle = criarControleVenda({ enviar, gerarChave: () => "k" });
+    await controle.finalizar(payload(1, DINHEIRO), RESUMO);
+    expect(controle.tentativa?.estado).toBe("registrada_divergente");
+    expect(controle.tentativa?.mensagemErro).toMatch(/pagamento DIFERENTE/);
+    expect(controle.tentativa?.vendaConfirmada?.pagamentos).toEqual([
+      { forma: "PIX", valor: 89.9, parcelas: undefined, dataPagamento: undefined },
+    ]);
+    // A venda existe: não há reenvio, e a próxima venda pode começar.
+    expect(controle.finalizar(payload(1, DINHEIRO), RESUMO)).toBeNull();
+    expect(controle.repetirOriginal()).toBeNull();
+    expect(controle.iniciarNovaVenda()).toBe(true);
+  });
+
+  it("nova venda intencional depois de concluída: chave nova", async () => {
+    const controle = novoControle();
+    await controle.finalizar(payload(1, PIX), RESUMO);
+    expect(controle.iniciarNovaVenda()).toBe(true);
+    await controle.finalizar(payload(1, DINHEIRO), RESUMO);
+    expect(backend.corpos.map((c) => c.idempotencyKey)).toEqual(["chave-1", "chave-2"]);
+  });
+});
+
+describe("mesmoPayload e pagamentosConferem", () => {
+  it("mesmoPayload ignora ordem das propriedades e campos undefined; respeita a ordem das listas", () => {
+    const a: PdvVendaPayload = {
+      itens: [{ produtoId: "p", varianteId: "v", tamanhoId: "t", quantidade: 1 }],
+      pagamentos: [
+        { forma: "PIX", valor: 10 },
+        { forma: "DINHEIRO", valor: 5 },
+      ],
+    };
+    const b = {
+      pagamentos: [
+        { valor: 10, forma: "PIX", adquirenteId: undefined },
+        { valor: 5, forma: "DINHEIRO" },
+      ],
+      descontoVenda: undefined,
+      itens: [{ quantidade: 1, tamanhoId: "t", varianteId: "v", produtoId: "p" }],
+    } as PdvVendaPayload;
+    expect(mesmoPayload(a, b)).toBe(true);
+    expect(mesmoPayload(a, { ...a, pagamentos: [a.pagamentos[1]!, a.pagamentos[0]!] })).toBe(false);
+    expect(mesmoPayload(a, { ...a, clienteId: "c" })).toBe(false);
+    expect(
+      mesmoPayload(a, {
+        ...a,
+        pagamentos: [{ forma: "PIX", valor: 10, adquirenteId: "x" }, a.pagamentos[1]!],
+      }),
+    ).toBe(false);
+  });
+
+  it("pagamentosConferem: linhas recebidas na ordem (forma e valor) e FIADO ⇔ parcelas", () => {
+    const enviado: PdvVendaPayload = {
+      itens: [],
+      pagamentos: [
+        { forma: "DINHEIRO", valor: 30 },
+        { forma: "FIADO", valor: 70, parcelas: 3 },
+      ],
+    };
+    const parcelas = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ numero: i + 1, total: n, valor: 1, vencimento: "x" }));
+    expect(
+      pagamentosConferem(enviado, {
+        id: "1",
+        pagamentos: [{ forma: "DINHEIRO", valor: 30 }],
+        parcelas: parcelas(3),
+      }),
+    ).toBe(true);
+    expect(
+      pagamentosConferem(enviado, {
+        id: "1",
+        pagamentos: [{ forma: "PIX", valor: 30 }],
+        parcelas: parcelas(3),
+      }),
+    ).toBe(false);
+    expect(
+      pagamentosConferem(enviado, {
+        id: "1",
+        pagamentos: [{ forma: "DINHEIRO", valor: 30.01 }],
+        parcelas: parcelas(3),
+      }),
+    ).toBe(false);
+    expect(
+      pagamentosConferem(enviado, {
+        id: "1",
+        pagamentos: [{ forma: "DINHEIRO", valor: 30 }],
+        parcelas: parcelas(2),
+      }),
+    ).toBe(false);
+    expect(
+      pagamentosConferem(enviado, {
+        id: "1",
+        pagamentos: [{ forma: "DINHEIRO", valor: 30 }],
+        parcelas: [],
+      }),
+    ).toBe(false);
+    expect(pagamentosConferem(enviado, { id: "1" })).toBe(true); // sem dados para conferir: não acusa
   });
 });

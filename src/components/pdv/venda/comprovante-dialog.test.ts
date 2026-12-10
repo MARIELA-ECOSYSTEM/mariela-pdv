@@ -110,6 +110,8 @@ function montarVendaDialog(tentativa: PdvVendaTentativa | null) {
     onVoltarAoCarrinho: vi.fn(),
     onNovaVenda: vi.fn(),
     onTentarNovamente: vi.fn(),
+    onRepetirOriginal: vi.fn(),
+    onRegistrarTelaComoNova: vi.fn(),
   };
   renderizar(createElement(VendaDialog, { tentativa, ...callbacks }));
   return callbacks;
@@ -319,7 +321,10 @@ describe("G.9 — venda concluída: só 'NOVA VENDA' encerra (comprovante proteg
     const enviar = vi.fn().mockResolvedValue(venda());
     let n = 0;
     const controle = criarControleVenda({ enviar, gerarChave: () => `chave-${++n}` });
-    const payload = { itens: [], pagamentos: [] } as unknown as PdvVendaPayload;
+    const payload = {
+      itens: [],
+      pagamentos: [{ forma: "PIX", valor: 100 }],
+    } as unknown as PdvVendaPayload;
     await controle.finalizar(payload, { itens: [], total: 100 });
     expect(controle.tentativa?.estado).toBe("concluida");
 
@@ -332,6 +337,8 @@ describe("G.9 — venda concluída: só 'NOVA VENDA' encerra (comprovante proteg
         onVoltarAoCarrinho: vi.fn(),
         onNovaVenda,
         onTentarNovamente: vi.fn(),
+        onRepetirOriginal: vi.fn(),
+        onRegistrarTelaComoNova: vi.fn(),
       }),
     );
     esc(conteudoVenda()!);
@@ -732,11 +739,14 @@ describe("integridade da venda ao usar o comprovante", () => {
     const enviar = vi.fn().mockResolvedValue(venda({ clienteId: "c1", clienteNome: "Ana Souza" }));
     let n = 0;
     const controle = criarControleVenda({ enviar, gerarChave: () => `chave-${++n}` });
-    await controle.finalizar({ itens: [], pagamentos: [] } as unknown as PdvVendaPayload, {
-      itens: [],
-      total: 100,
-      cliente: { id: "c1", nome: "Ana Souza", telefone: "(83) 99999-1234" },
-    });
+    await controle.finalizar(
+      { itens: [], pagamentos: [{ forma: "PIX", valor: 100 }] } as unknown as PdvVendaPayload,
+      {
+        itens: [],
+        total: 100,
+        cliente: { id: "c1", nome: "Ana Souza", telefone: "(83) 99999-1234" },
+      },
+    );
     const tentativa = controle.tentativa!;
     const antes = structuredClone(tentativa);
 
@@ -751,5 +761,114 @@ describe("integridade da venda ao usar o comprovante", () => {
     expect(controle.tentativa).toBe(tentativa);
     expect(controle.tentativa).toEqual(antes);
     expect(controle.tentativa?.estado).toBe("concluida");
+  });
+});
+
+describe("Correção D1 — o que a tela mostra quando a resposta se perdeu ou a chave conflita", () => {
+  const original: PdvVendaPayload = {
+    itens: [{ produtoId: "p", varianteId: "v", tamanhoId: "t", quantidade: 1 }],
+    pagamentos: [{ forma: "PIX", valor: 100 }],
+  };
+  const botao = (rotulo: string) =>
+    Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === rotulo) ??
+    null;
+
+  it("sem confirmação: mostra a venda ENVIADA e 'Tentar novamente' repete a original", () => {
+    const cb = montarVendaDialog({
+      idempotencyKey: "chave-1",
+      estado: "desconhecida",
+      pendencia: "desconhecida",
+      payloadOriginal: original,
+      mensagemErro: "Não recebemos a confirmação do sistema.",
+    });
+    expect(corpo()).toContain("Venda sem confirmação");
+    expect(corpo()).toContain("Venda enviada (será repetida exatamente assim)");
+    expect(corpo()).toContain("PIX");
+    clicar(botao("Tentar novamente"));
+    expect(cb.onRepetirOriginal).toHaveBeenCalledTimes(1);
+    expect(cb.onTentarNovamente).not.toHaveBeenCalled();
+  });
+
+  it("alterada: nunca 'Venda concluída'; mostra a original; nova venda só com dois toques", () => {
+    const cb = montarVendaDialog({
+      idempotencyKey: "chave-1",
+      estado: "alterada",
+      pendencia: "desconhecida",
+      payloadOriginal: original,
+      mensagemErro: "A tentativa anterior desta venda ficou sem confirmação.",
+    });
+    expect(corpo()).toContain("Venda alterada sem confirmação da anterior");
+    expect(corpo()).not.toContain("Venda concluída");
+    expect(corpo()).toContain("Venda original (pode já estar registrada)");
+    expect(corpo()).toContain("PIX");
+
+    clicar(botao("Registrar a tela atual como nova venda"));
+    expect(cb.onRegistrarTelaComoNova).not.toHaveBeenCalled();
+    expect(corpo()).toContain("PODE já estar registrada");
+    clicar(botao("Confirmo: é outra venda"));
+    expect(cb.onRegistrarTelaComoNova).toHaveBeenCalledTimes(1);
+
+    clicar(botao("Repetir a venda original"));
+    expect(cb.onRepetirOriginal).toHaveBeenCalledTimes(1);
+  });
+
+  it("conflito (409): mostra a venda GRAVADA com a forma e os valores; nunca 'Venda concluída'", () => {
+    montarVendaDialog({
+      idempotencyKey: "chave-1",
+      estado: "conflito",
+      pendencia: "conflito",
+      mensagemErro: "Esta venda já foi registrada no sistema com dados diferentes.",
+      vendaRegistrada: {
+        codigo: "VENDA-2026-12-09-0019",
+        formaPagamento: "PIX",
+        valorFinal: 100,
+        valorPendente: 0,
+        parcelasFiado: 0,
+        pagamentos: [{ forma: "PIX", valor: 100 }],
+      },
+    });
+    expect(corpo()).toContain("Esta venda já foi registrada com outros dados");
+    expect(corpo()).toContain("Registrada: venda VENDA-2026-12-09-0019");
+    expect(document.querySelector('[data-pagamento-registrado="PIX"]')?.textContent).toMatch(
+      /R\$\s*100,00/,
+    );
+    expect(corpo()).not.toContain("Venda concluída");
+  });
+
+  it("registrada com pagamento divergente: título de alerta, pagamento REGISTRADO, 'NOVA VENDA' disponível", () => {
+    const cb = montarVendaDialog(
+      tentativaConcluida({
+        estado: "registrada_divergente",
+        mensagemErro:
+          "O sistema registrou esta venda com um pagamento DIFERENTE do que você enviou.",
+      }),
+    );
+    expect(corpo()).toContain("Venda registrada com pagamento diferente");
+    expect(corpo()).not.toContain("Venda concluída");
+    expect(document.querySelector('[data-venda-resumo="registrado"]')?.textContent).toContain(
+      "PIX",
+    );
+    clicar(botao("NOVA VENDA"));
+    expect(cb.onNovaVenda).toHaveBeenCalledTimes(1);
+  });
+
+  it("concluída: mostra o pagamento REGISTRADO pelo backend (inclusive o fiado a receber)", () => {
+    montarVendaDialog(
+      tentativaConcluida({
+        vendaConfirmada: venda({
+          valorPago: 30,
+          valorPendente: 70,
+          pagamentos: [{ forma: "DINHEIRO", valor: 30, parcelas: 1 }],
+          parcelas: [
+            { numero: 1, total: 2, valor: 35, vencimento: "2027-01-01T00:00:00.000Z" },
+            { numero: 2, total: 2, valor: 35, vencimento: "2027-02-01T00:00:00.000Z" },
+          ],
+        }),
+      }),
+    );
+    const resumo = document.querySelector('[data-venda-resumo="registrado"]')?.textContent ?? "";
+    expect(resumo).toContain("Dinheiro");
+    expect(resumo).toMatch(/Fiado \(a receber\) · 2x/);
+    expect(resumo).toMatch(/R\$\s*70,00/);
   });
 });

@@ -301,7 +301,9 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
   // venda; sem recarregar o catálogo inteiro.
   const vendaComEstoqueRelidoRef = useRef<string | null>(null);
   useEffect(() => {
-    if (tentativa?.estado !== "concluida" || !tentativa.vendaId) return;
+    const registrada =
+      tentativa?.estado === "concluida" || tentativa?.estado === "registrada_divergente";
+    if (!registrada || !tentativa?.vendaId) return;
     if (vendaComEstoqueRelidoRef.current === tentativa.vendaId) return;
     vendaComEstoqueRelidoRef.current = tentativa.vendaId;
     const ids = (tentativa.itens ?? []).map((item) => item.produtoId);
@@ -334,8 +336,10 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
   }
 
   /**
-   * Envia (ou reenvia) a venda. O controle reaproveita a chave da tentativa
-   * atual e ignora o pedido se já houver um envio em andamento.
+   * Envia a venda da tela. O controle decide a chave (Correção D1): mesma
+   * venda → mesma chave e o payload ORIGINAL; venda alterada depois de uma
+   * tentativa sem confirmação → nada é enviado e o VendaDialog pede a decisão.
+   * Ignora o pedido se já houver um envio em andamento.
    */
   function enviarVenda() {
     if (caixa !== "aberto") return;
@@ -344,8 +348,20 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
       total,
       cliente,
     });
-    // Um único diálogo por vez: o resultado aparece no VendaDialog.
-    if (envio) setConferenciaAberta(false);
+    // Um único diálogo por vez: o resultado (ou a decisão pedida) aparece no VendaDialog.
+    if (envio || controleVenda.tentativa?.estado === "alterada") setConferenciaAberta(false);
+  }
+
+  /** "Tentar novamente" sem confirmação / "Repetir a venda original": mesma chave, payload ORIGINAL. */
+  function repetirVendaOriginal() {
+    if (caixa !== "aberto") return;
+    controleVenda.repetirOriginal();
+  }
+
+  /** Decisão explícita (dois toques no VendaDialog): a tela atual vira OUTRA venda, revisada na conferência. */
+  function registrarTelaComoNovaVenda() {
+    if (!controleVenda.registrarComoNovaVenda()) return;
+    void abrirConferencia();
   }
 
   /**
@@ -355,7 +371,13 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
    */
   async function abrirConferencia() {
     if (carrinho.itens.length === 0) return;
-    if (tentativa?.estado === "processando" || tentativa?.estado === "concluida") return;
+    if (
+      tentativa?.estado === "processando" ||
+      tentativa?.estado === "concluida" ||
+      tentativa?.estado === "registrada_divergente"
+    ) {
+      return;
+    }
     // Valor acima do total que não pode virar troco (ex.: PIX acima do total).
     if (pagamentoTotais.excedente > 0) return;
     if (problemaPagamento) return;
@@ -581,6 +603,8 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
         onVoltarAoCarrinho={() => controleVenda.voltarAoCarrinho()}
         onNovaVenda={novaVenda}
         onTentarNovamente={enviarVenda}
+        onRepetirOriginal={repetirVendaOriginal}
+        onRegistrarTelaComoNova={registrarTelaComoNovaVenda}
       />
     </div>
   );
