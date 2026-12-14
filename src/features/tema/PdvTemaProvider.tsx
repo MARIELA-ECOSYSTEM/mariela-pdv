@@ -1,15 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-
-type PdvTema = "claro" | "escuro";
+import { useCallback, useEffect, useState } from "react";
+import { PdvTemaContext, type PdvTema } from "./pdv-tema-context";
 
 const CHAVE_TEMA = "mariela-pdv.tema";
-
-type PdvTemaContexto = {
-  tema: PdvTema;
-  alternarTema: () => void;
-};
-
-const Contexto = createContext<PdvTemaContexto | null>(null);
 
 function aplicar(tema: PdvTema) {
   const root = document.documentElement;
@@ -49,13 +41,7 @@ export function PdvTemaProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  return <Contexto.Provider value={{ tema, alternarTema }}>{children}</Contexto.Provider>;
-}
-
-export function usePdvTema(): PdvTemaContexto {
-  const contexto = useContext(Contexto);
-  if (!contexto) {
-    throw new Error("usePdvTema deve ser usado dentro de PdvTemaProvider");
-  }
-  return contexto;
+  return (
+    <PdvTemaContext.Provider value={{ tema, alternarTema }}>{children}</PdvTemaContext.Provider>
+  );
 }

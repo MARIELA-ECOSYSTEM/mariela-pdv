@@ -10,7 +10,7 @@ import { PagamentoPanel } from "@/components/pdv/pagamento/PagamentoPanel";
 import { CaixaAviso } from "@/components/pdv/caixa/CaixaAviso";
 import { VendaDialog } from "@/components/pdv/venda/VendaDialog";
 import { ConferenciaDialog } from "@/components/pdv/venda/ConferenciaDialog";
-import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
+import { usePdvAuth } from "@/features/auth/pdv-auth-context";
 import { useCarrinho } from "@/features/carrinho/useCarrinho";
 import { useAtalhos } from "@/features/atalhos/useAtalhos";
 import { useOpcoesPagamento } from "@/features/pagamento/useOpcoesPagamento";

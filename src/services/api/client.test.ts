@@ -75,7 +75,9 @@ describe("PdvApiClient", () => {
     // mensagem genérica.
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => jsonResponse({ code: "CONFLICT", message: "Já existe um caixa aberto." }, 409)),
+      vi.fn(async () =>
+        jsonResponse({ code: "CONFLICT", message: "Já existe um caixa aberto." }, 409),
+      ),
     );
 
     await expect(PdvApiClient.get("/api/v1/pdv/caixa/abertura")).rejects.toMatchObject({
@@ -117,7 +119,12 @@ describe("PdvApiClient", () => {
     // sempre vê a mensagem genérica própria, nunca texto interno.
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => jsonResponse({ code: "INTERNAL_ERROR", message: "Cannot read properties of undefined" }, 500)),
+      vi.fn(async () =>
+        jsonResponse(
+          { code: "INTERNAL_ERROR", message: "Cannot read properties of undefined" },
+          500,
+        ),
+      ),
     );
 
     await expect(PdvApiClient.get("/api/v1/pdv/produtos")).rejects.toMatchObject({
@@ -193,7 +200,10 @@ describe("PdvApiClient", () => {
     }
 
     it("refresh rejeitado com 403: encerra a sessão", async () => {
-      vi.stubGlobal("fetch", backend(async () => jsonResponse({}, 403)));
+      vi.stubGlobal(
+        "fetch",
+        backend(async () => jsonResponse({}, 403)),
+      );
       const aviso = vi.fn();
       const cancelar = onSessaoExpirada(aviso);
 
@@ -225,7 +235,10 @@ describe("PdvApiClient", () => {
     });
 
     it("servidor indisponível (5xx) no refresh: NÃO encerra a sessão", async () => {
-      vi.stubGlobal("fetch", backend(async () => jsonResponse({}, 503)));
+      vi.stubGlobal(
+        "fetch",
+        backend(async () => jsonResponse({}, 503)),
+      );
       const aviso = vi.fn();
       const cancelar = onSessaoExpirada(aviso);
 
@@ -294,9 +307,7 @@ describe("PdvApiClient", () => {
     it("ehFalhaDeConexao: só rede, timeout, 5xx e sessão não confirmada", () => {
       expect(ehFalhaDeConexao(new PdvHttpError("rede"))).toBe(true);
       expect(ehFalhaDeConexao(new PdvHttpError("x", 503))).toBe(true);
-      expect(
-        ehFalhaDeConexao(new PdvHttpError("x", 401, CODIGO_SESSAO_NAO_RENOVADA)),
-      ).toBe(true);
+      expect(ehFalhaDeConexao(new PdvHttpError("x", 401, CODIGO_SESSAO_NAO_RENOVADA))).toBe(true);
       expect(ehFalhaDeConexao(new PdvHttpError("x", 401))).toBe(false);
       expect(ehFalhaDeConexao(new PdvHttpError("x", 400))).toBe(false);
       expect(ehFalhaDeConexao(new Error("x"))).toBe(false);

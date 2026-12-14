@@ -50,12 +50,13 @@ jobs:
       - name: Instalar dependências (lockfile congelado)
         run: bun install --frozen-lockfile
 
-      # `bunx tsc` usa o TypeScript do projeto (o script `typecheck` aponta para `tsgo`, que não está instalado).
+      # Etapa 5.9 — o script `typecheck` passou a usar o `tsc` do projeto (antes apontava para `tsgo`, não instalado).
       - name: TypeScript
-        run: bunx tsc --noEmit
+        run: bun run typecheck
 
       - name: Testes (Vitest)
         run: bun run test
 
-      # Lint fica fora por enquanto: `eslint .` ainda aponta 7 erros de formatação (prettier) no código
-      # versionado. Entra aqui depois da correção desses arquivos.
+      # Etapa 5.9 — `eslint .` zerado (erros e avisos); o lint passa a ser obrigatório no CI.
+      - name: Lint (ESLint + Prettier)
+        run: bun run lint

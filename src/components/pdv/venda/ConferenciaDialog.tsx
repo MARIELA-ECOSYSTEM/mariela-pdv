@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { formatarDecimalBr } from "@/lib/decimal";
 import { formatMoeda } from "@/lib/format";
 import { aplicarTroco, rotuloDaForma } from "@/lib/pagamento";
 import { encontrarAdquirente, valorParcela } from "@/lib/adquirente";

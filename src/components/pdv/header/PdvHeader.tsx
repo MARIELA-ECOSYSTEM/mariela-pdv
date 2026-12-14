@@ -1,7 +1,7 @@
 import { CircleDot, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MarielaMarca } from "@/components/pdv/MarielaMarca";
-import { usePdvTema } from "@/features/tema/PdvTemaProvider";
+import { usePdvTema } from "@/features/tema/pdv-tema-context";
 import type { PdvCaixaEstado } from "@/types/caixa";
 import type { PdvCliente } from "@/types/cliente";
 

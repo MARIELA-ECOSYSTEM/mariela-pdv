@@ -6,8 +6,8 @@ import { MarielaMarca } from "@/components/pdv/MarielaMarca";
 import { LoginFormulario } from "@/components/pdv/login/LoginFormulario";
 import { AtualizacaoStatus } from "@/components/pdv/login/AtualizacaoStatus";
 import { useAtualizacao } from "@/features/atualizacao/useAtualizacao";
-import { usePdvAuth } from "@/features/auth/PdvAuthProvider";
-import { usePdvTema } from "@/features/tema/PdvTemaProvider";
+import { usePdvAuth } from "@/features/auth/pdv-auth-context";
+import { usePdvTema } from "@/features/tema/pdv-tema-context";
 
 export const Route = createFileRoute("/login")({
   head: () => ({

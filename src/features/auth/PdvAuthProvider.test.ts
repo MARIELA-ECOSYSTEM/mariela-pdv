@@ -7,7 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
 import { PdvApiClient, _resetRefreshState } from "@/services/api/client";
-import { PdvAuthProvider, usePdvAuth } from "./PdvAuthProvider";
+import { PdvAuthProvider } from "./PdvAuthProvider";
+import { usePdvAuth } from "./pdv-auth-context";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

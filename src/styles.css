@@ -146,7 +146,6 @@
   --ring: oklch(0.68 0.14 300);
 }
 
-
 @layer base {
   * {
     border-color: var(--color-border);

@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { PdvTokenStorage } from "@/lib/pdv-token-storage";
 import { ehFalhaDeConexao, onSessaoExpirada } from "@/services/api/client";
 import { pdvDataSource } from "@/services/pdv-data-source";
 import type { PdvAuthStatus, PdvVendedor } from "@/types/auth";
+import { PdvAuthContext } from "./pdv-auth-context";
 
 /**
  * Autenticação exclusiva do MARIELA PDV.
@@ -14,16 +15,6 @@ import type { PdvAuthStatus, PdvVendedor } from "@/types/auth";
  *   mock pela API real (POST /auth/login, POST /auth/logout, GET /auth/me)
  *   é apenas mudar VITE_PDV_DATA_SOURCE — nenhum componente muda.
  */
-
-interface PdvAuthContextValue {
-  status: PdvAuthStatus;
-  vendedor: PdvVendedor | null;
-  erro: string | null;
-  entrar: (login: string, senha: string) => Promise<boolean>;
-  sair: () => void;
-}
-
-const PdvAuthContext = createContext<PdvAuthContextValue | null>(null);
 
 const VENDEDOR_KEY = "mariela-pdv.vendedor";
 
@@ -134,10 +125,4 @@ export function PdvAuthProvider({ children }: { children: ReactNode }) {
   );
 
   return <PdvAuthContext.Provider value={value}>{children}</PdvAuthContext.Provider>;
-}
-
-export function usePdvAuth() {
-  const ctx = useContext(PdvAuthContext);
-  if (!ctx) throw new Error("usePdvAuth deve ser usado dentro de PdvAuthProvider");
-  return ctx;
 }
