@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ProdutoImagem } from "@/components/pdv/ProdutoImagem";
+import { imagemParaExibir } from "@/lib/imagem-produto";
 import { formatMoeda } from "@/lib/format";
 import { linhaDoCarrinho } from "@/features/carrinho/useCarrinho";
 import {
@@ -89,7 +90,8 @@ export function ProdutoDialog({
       codigo: produto.codigo,
       cor: variante.cor,
       tamanho: tamanho.tamanho,
-      imagemUrl: produto.imagemUrl,
+      // Fase 7 — o item leva a foto da COR escolhida (senão a capa do produto).
+      imagemUrl: imagemParaExibir(produto, variante),
       precoUnitario: produto.preco,
       quantidade: Math.min(quantidade, disponivel),
       estoqueDisponivel: tamanho.quantidade,
@@ -119,7 +121,10 @@ export function ProdutoDialog({
 
             <div className="grid gap-6 sm:grid-cols-[220px_1fr]">
               <div className="aspect-[4/5] overflow-hidden rounded-xl border border-border bg-muted">
-                <ProdutoImagem produto={produto} />
+                {/* Fase 7 — com uma cor escolhida, a foto dela; senão a capa do produto. */}
+                <ProdutoImagem
+                  produto={{ nome: produto.nome, imagemUrl: imagemParaExibir(produto, variante) }}
+                />
               </div>
 
               <div className="space-y-5">
