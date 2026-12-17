@@ -6,7 +6,8 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { readFileSync } from "node:fs";
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
-import { criarGuardaBuildDesktop } from "./src/config/guarda-build-desktop";
+// Fase 8.2 — extensão explícita: o carregador nativo de config do Vite 8.2+ (`configLoader: "native"`) exige.
+import { criarGuardaBuildDesktop } from "./src/config/guarda-build-desktop.ts";
 
 /**
  * Fase 52.1 — build estático para Tauri, isolado do build web por uma

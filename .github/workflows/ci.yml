@@ -1,8 +1,11 @@
 name: CI do MARIELA PDV
 
 # F.13.2 — verificações de qualidade em todo push para `main` e em todo pull request para `main`
-# (mesmo padrão do MARIELA Backoffice). Só verificação: não compila o app Tauri, não gera instalador,
-# não cria tags nem releases e não tem permissão de escrita.
+# (mesmo padrão do MARIELA Backoffice). Só verificação: não gera instalador, não cria tags nem releases e não tem
+# permissão de escrita.
+# Fase 8.2 — o job `validacao` passa a auditar as dependências e a gerar o build de PRODUÇÃO desktop (com uma
+# configuração fictícia válida, como o `release.yml` faz com o secret), além de provar que a guarda do build recusa
+# configuração inválida e mock. O job `rust` verifica o crate Tauri (fmt, clippy, testes) no Windows.
 on:
   push:
     branches: [main]
@@ -22,14 +25,18 @@ concurrency:
 env:
   BUN_VERSION: "1.4.2"
   NODE_VERSION: "24.19.0"
+  # Fase 8.2 — a mesma do `release.yml` (toolchain com que o crate foi validado; MSRV do crate: 1.77.2).
+  RUST_VERSION: "1.100.0"
 
 jobs:
   validacao:
-    name: TypeScript e testes
+    name: TypeScript, testes, lint, audit e build de produção
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # Sem variáveis VITE_* e sem secrets: os testes usam a configuração própria do `vitest.config.ts`
-    # (API fictícia) e substituem `fetch` — nenhuma etapa faz requisição a servidor real.
+    # Fase 8.2 — 15 → 20 min: audit, build desktop e as três recusas da guarda (~2–3 min a mais).
+    timeout-minutes: 20
+    # Sem variáveis VITE_* no job e sem secrets: os testes usam a configuração própria do `vitest.config.ts`
+    # (API fictícia) e substituem `fetch` — nenhuma etapa faz requisição a servidor real. O build de produção usa
+    # uma URL FICTÍCIA (`.invalid`) gravada num `.env.production.local` temporário (ver os passos).
     steps:
       - name: Checkout do código
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,3 +67,91 @@ jobs:
       # Etapa 5.9 — `eslint .` zerado (erros e avisos); o lint passa a ser obrigatório no CI.
       - name: Lint (ESLint + Prettier)
         run: bun run lint
+
+      # Fase 8.2 (SEG-01) — audit COMPLETO, sem nenhuma exceção (mesma política do Backend): qualquer advisory, de
+      # qualquer gravidade, reprova o job.
+      - name: Audit de dependências
+        run: bun audit
+
+      # Fase 8.2 (CI-01) — build de PRODUÇÃO desktop: o mesmo `build:desktop` do `beforeBuildCommand` do Tauri, com a
+      # guarda da F.9 ATIVA. A configuração vem de um `.env.production.local` temporário criado pelo MESMO comando do
+      # `release.yml` (`escrever-env`, que valida HTTPS, host remoto e ausência de /api/v1), com uma URL FICTÍCIA de
+      # domínio reservado (`.invalid`, RFC 2606): nada é chamado. Sem mock: a guarda exige `VITE_PDV_DATA_SOURCE=api`.
+      # A conferência final prova que o bundle foi gerado com ESSA configuração (a URL fictícia está embutida).
+      # Como no `release.yml`, a URL só existe no ambiente do passo que grava o arquivo — o build lê do arquivo.
+      - name: Configuração de produção fictícia (.env.production.local temporário)
+        env:
+          VITE_API_URL: https://backend-ci.exemplo.invalid
+        run: bun --no-env-file scripts/release/conferir-release.ts escrever-env
+
+      - name: Build de produção desktop (guarda ativa)
+        run: |
+          set -euo pipefail
+          bun run build:desktop
+          if ! grep -rqF "backend-ci.exemplo.invalid" dist/client; then
+            echo "::error::o bundle de produção não contém a URL configurada — o build não usou a configuração de produção."
+            exit 1
+          fi
+          echo "Bundle de produção gerado com a configuração de produção (URL fictícia embutida)."
+
+      # Fase 8.2 (CI-01) — a guarda PRECISA recusar: sem arquivo de produção, fonte mock e URL sem HTTPS. Cada caso
+      # tem de falhar E pela guarda (mensagem "build desktop BLOQUEADO"); passar ou falhar por outro motivo reprova.
+      - name: Guarda do build desktop recusa configuração inválida e mock
+        run: |
+          set -uo pipefail
+          recusado() {
+            if bun run build:desktop > "$RUNNER_TEMP/guarda.log" 2>&1; then
+              echo "::error::$1: o build desktop deveria ter sido RECUSADO e passou."
+              tail -n 40 "$RUNNER_TEMP/guarda.log"; exit 1
+            fi
+            if ! grep -q "build desktop BLOQUEADO" "$RUNNER_TEMP/guarda.log"; then
+              echo "::error::$1: o build falhou, mas não pela guarda."
+              tail -n 40 "$RUNNER_TEMP/guarda.log"; exit 1
+            fi
+            echo "OK — $1: recusado pela guarda."
+          }
+          rm -f .env.production.local
+          recusado "sem arquivo de produção"
+          printf 'VITE_PDV_DATA_SOURCE=mock\nVITE_API_URL=https://backend-ci.exemplo.invalid\n' > .env.production.local
+          recusado "fonte mock"
+          printf 'VITE_PDV_DATA_SOURCE=api\nVITE_API_URL=http://backend-ci.exemplo.invalid\n' > .env.production.local
+          recusado "URL sem HTTPS"
+          rm -f .env.production.local
+
+  # Fase 8.2 (CI-02) — crate Tauri no Windows, o único alvo do app (instalador NSIS): o código `cfg(windows)` só compila
+  # e é testado aqui (no Linux nem existiria). Perfil de depuração: o Tauri usa a `devUrl` e não exige o `dist` do
+  # frontend. `--locked`: respeita o Cargo.lock. Nenhum warning suprimido: `-D warnings` em todos os alvos.
+  rust:
+    name: Rust (fmt, clippy, testes) — Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Mesma action e mesmo commit do `release.yml` (dtolnay/rust-toolchain, branch 1.100.0).
+      - name: Instalar Rust ${{ env.RUST_VERSION }} (rustfmt e clippy)
+        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # branch 1.100.0
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+
+      - name: Versões
+        run: |
+          rustc --version
+          cargo --version
+          cargo clippy --version
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo clippy (todos os alvos, -D warnings)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked

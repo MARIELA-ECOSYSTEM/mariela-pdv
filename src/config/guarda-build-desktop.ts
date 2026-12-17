@@ -14,7 +14,8 @@
  * APIs do Node e testável sem tocar no disco.
  */
 import type { Plugin } from "vite";
-import { ARQUIVOS_PRODUCAO, lerVariaveisEnv, problemasBuildDesktop } from "./regras-ambiente";
+// Fase 8.2 — extensão explícita (carregado pelo `vite.config.ts`; ver a nota lá).
+import { ARQUIVOS_PRODUCAO, lerVariaveisEnv, problemasBuildDesktop } from "./regras-ambiente.ts";
 
 export const NOME_GUARDA_BUILD_DESKTOP = "mariela-pdv:guarda-build-desktop";
 
