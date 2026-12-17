@@ -103,8 +103,24 @@ mesma chave. Se o backend adotar outro mecanismo, ajustar apenas
 
 ### Autenticação isolada
 
-Chaves próprias: `mariela-pdv.accessToken`, `mariela-pdv.refreshToken`,
-`mariela-pdv.vendedor`. Nada é importado do Backoffice.
+Nada é importado do Backoffice. Fase 8.5 (E-09): os tokens de acesso e de
+renovação ficam no **Windows Credential Manager** (credencial própria
+`com.mariela.pdv:sessao:v1`, comandos nativos `sessao_*` restritos à janela
+`main`), nunca no `localStorage`; na memória do processo só enquanto o app
+está aberto. Fora do Tauri (navegador em desenvolvimento) a sessão fica só na
+memória. O `localStorage` guarda apenas o vendedor exibido
+(`mariela-pdv.vendedor`, sem segredo).
+
+### Segurança do app desktop (Fase 8.5)
+
+- **CSP** em `src-tauri/tauri.conf.json`, sem curinga nem `unsafe-eval`. A API
+  NÃO é versionada: o release acrescenta ao `connect-src` só a origem exata da
+  URL do build (`conferir-release.ts escrever-csp` → `--config`).
+- **Fontes locais** (`src/assets/fonts`): nada do Google Fonts em execução.
+- **Sem mock no instalador**: o adaptador mock é importado sob demanda só fora
+  do build de produção; o CI confere o bundle
+  (`scripts/ci/verificar-bundle-sem-mock.mjs`) e a CSP num navegador real
+  (`tests/ui/csp.ui.mjs`).
 
 ### Scripts
 

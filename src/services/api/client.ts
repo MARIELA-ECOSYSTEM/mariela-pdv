@@ -97,7 +97,8 @@ export function onSessaoExpirada(handler: SessaoExpiradaHandler): () => void {
 }
 
 function encerrarSessao() {
-  PdvTokenStorage.clear();
+  // Memória limpa na hora; a credencial do cofre é apagada na fila (Fase 8.5).
+  void PdvTokenStorage.clear();
   ouvintesSessaoExpirada.forEach((h) => h());
 }
 
@@ -163,7 +164,9 @@ async function renovarSessao(): Promise<ResultadoRefresh> {
       };
       const dados = corpo.data;
       if (!dados?.accessToken) return "indisponivel";
-      PdvTokenStorage.setTokens(dados.accessToken, dados.refreshToken);
+      // Fase 8.5 (E-09) — o refresh token é ROTATIVO: aguarda o novo par ser gravado no cofre antes de seguir, para
+      // que uma reabertura logo depois encontre o par vigente. Falha do cofre não desfaz a renovação (memória).
+      await PdvTokenStorage.setTokens(dados.accessToken, dados.refreshToken);
       return "renovada";
     } catch {
       // Rede, timeout (abort) ou corpo ilegível: não é recusa da sessão.

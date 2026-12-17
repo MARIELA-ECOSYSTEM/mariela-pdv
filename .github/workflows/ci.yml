@@ -33,7 +33,8 @@ jobs:
     name: TypeScript, testes, lint, audit e build de produção
     runs-on: ubuntu-24.04
     # Fase 8.2 — 15 → 20 min: audit, build desktop e as três recusas da guarda (~2–3 min a mais).
-    timeout-minutes: 20
+    # Fase 8.5 — 20 → 25 min: verificação do bundle sem mock e o teste de CSP no navegador (~1 min medido localmente).
+    timeout-minutes: 25
     # Sem variáveis VITE_* no job e sem secrets: os testes usam a configuração própria do `vitest.config.ts`
     # (API fictícia) e substituem `fetch` — nenhuma etapa faz requisição a servidor real. O build de produção usa
     # uma URL FICTÍCIA (`.invalid`) gravada num `.env.production.local` temporário (ver os passos).
@@ -93,6 +94,37 @@ jobs:
             exit 1
           fi
           echo "Bundle de produção gerado com a configuração de produção (URL fictícia embutida)."
+
+      # Fase 8.5 (E-02) — o bundle de produção não pode conter o adaptador mock nem os dados fictícios. Marcadores
+      # derivados dos próprios dados fictícios (`src/data`, `src/services/mock`) + sentinelas do adaptador mock.
+      - name: Bundle de produção sem mock nem dados fictícios
+        run: node scripts/ci/verificar-bundle-sem-mock.mjs dist/client
+
+      # Fase 8.5 (E-08/E-10) — a CSP do INSTALADOR = a versionada + a CSP de produção do release (origem EXATA da API
+      # do build), gerada pelo MESMO comando do `release.yml`, aqui com a URL fictícia. O teste a injeta no bundle de
+      # produção e prova, no Google Chrome do sistema: o app funciona sob a política (fontes LOCAIS, API do build,
+      # mídia) e cada origem/técnica não autorizada é bloqueada. Nenhuma requisição real.
+      - name: CSP de produção fictícia (src-tauri/tauri.csp-producao.json temporário)
+        env:
+          VITE_API_URL: https://backend-ci.exemplo.invalid
+        run: bun --no-env-file scripts/release/conferir-release.ts escrever-csp
+
+      - name: Google Chrome disponível (channel "chrome" do Playwright)
+        run: |
+          if [ ! -x /opt/google/chrome/chrome ]; then
+            echo "::error::Google Chrome não encontrado em /opt/google/chrome — exigido pelo channel \"chrome\" do teste."
+            exit 1
+          fi
+          google-chrome --version
+
+      - name: Testes de segurança (CSP do bundle desktop)
+        env:
+          CSP_PORT: "5418"
+        run: node --test --test-concurrency=1 tests/ui/csp.ui.mjs
+
+      - name: Remover a CSP de produção temporária
+        if: always()
+        run: rm -f src-tauri/tauri.csp-producao.json
 
       # Fase 8.2 (CI-01) — a guarda PRECISA recusar: sem arquivo de produção, fonte mock e URL sem HTTPS. Cada caso
       # tem de falhar E pela guarda (mensagem "build desktop BLOQUEADO"); passar ou falhar por outro motivo reprova.
@@ -165,3 +197,10 @@ jobs:
 
       - name: cargo test
         run: cargo test --locked
+
+      # Fase 8.5 (E-09) — o teste REAL do Windows Credential Manager (`#[ignore]` no uso normal: nunca no computador de
+      # uso diário). O runner é descartável: grava, lê, renova, "reabre" (serviço novo), faz logout e confere a
+      # ausência, num alvo SINTÉTICO próprio (`com.mariela.pdv:sessao:teste-85-<pid>-<nanos>`), apagado ao final mesmo
+      # se uma asserção falhar. Nunca toca o alvo da sessão do app.
+      - name: cargo test — Credential Manager REAL (alvo sintético, runner descartável)
+        run: cargo test --locked credential_manager_real -- --ignored --nocapture

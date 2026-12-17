@@ -106,6 +106,50 @@ export function conteudoEnvProducao(url: string): string {
   return `VITE_PDV_DATA_SOURCE=api\nVITE_API_URL=${url.trim().replace(/\/+$/, "")}\n`;
 }
 
+/**
+ * Fase 8.5 (E-08) — configuração TEMPORÁRIA do Tauri (`tauri build --config <arquivo>`) que libera, no `connect-src`
+ * da CSP, SOMENTE a origem exata da API embutida no build. A CSP versionada (`tauri.conf.json`) não libera API
+ * nenhuma: a URL de produção é o secret `PDV_API_URL`, nunca versionada nem exibida. Assim a CSP e o bundle apontam
+ * sempre para a MESMA API, e um build sem este arquivo falha fechado (o app não alcança API nenhuma).
+ */
+export const ARQUIVO_CSP_PRODUCAO = "src-tauri/tauri.csp-producao.json";
+
+/** Fontes do `connect-src` (string separada por espaços ou lista, como no Tauri). */
+function fontesDaDiretiva(valor: unknown): string[] | null {
+  if (typeof valor === "string") return valor.split(/\s+/).filter(Boolean);
+  if (Array.isArray(valor) && valor.every((v) => typeof v === "string")) return valor as string[];
+  return null;
+}
+
+export function overlayCspProducao(
+  tauriConf: string,
+  url: string | undefined,
+): { problemas: string[]; conteudo: string | null } {
+  const problemas = problemasUrlRelease(url);
+  if (problemas.length) return { problemas, conteudo: null };
+  const origem = new URL((url ?? "").trim()).origin;
+  const conf = JSON.parse(tauriConf) as { app?: { security?: { csp?: Record<string, unknown> } } };
+  const csp = conf.app?.security?.csp;
+  const base = csp ? fontesDaDiretiva(csp["connect-src"]) : null;
+  if (!base) {
+    return {
+      problemas: ["tauri.conf.json sem `app.security.csp.connect-src` (a CSP é obrigatória)."],
+      conteudo: null,
+    };
+  }
+  if (base.some((f) => f.includes("*"))) {
+    return { problemas: ["O `connect-src` versionado não pode ter curinga."], conteudo: null };
+  }
+  if (base.includes(origem)) {
+    return {
+      problemas: ["O `connect-src` versionado já contém a origem da API (ela vem só do build)."],
+      conteudo: null,
+    };
+  }
+  const overlay = { app: { security: { csp: { "connect-src": [...base, origem].join(" ") } } } };
+  return { problemas: [], conteudo: `${JSON.stringify(overlay, null, 2)}\n` };
+}
+
 /** Nome do instalador NSIS gerado pelo Tauri para o Windows x64. */
 export function nomeInstaladorEsperado(productName: string, versao: string): string {
   return `${productName}_${versao}_x64-setup.exe`;

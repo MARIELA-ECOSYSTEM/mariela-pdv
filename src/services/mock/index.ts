@@ -210,11 +210,11 @@ export const mockDataSource: PdvDataSource = {
         foto: null,
         ativo: true,
       };
-      PdvTokenStorage.setTokens("mock-access-token", "mock-refresh-token");
+      await PdvTokenStorage.setTokens("mock-access-token", "mock-refresh-token");
       return vendedor;
     },
     async logout(): Promise<void> {
-      PdvTokenStorage.clear();
+      await PdvTokenStorage.clear();
       caixaMock = null;
     },
     async me(): Promise<PdvVendedor> {

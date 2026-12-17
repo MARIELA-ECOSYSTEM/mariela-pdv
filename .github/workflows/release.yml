@@ -126,10 +126,19 @@ jobs:
           VITE_API_URL: ${{ secrets.PDV_API_URL }}
         run: bun --no-env-file scripts/release/conferir-release.ts escrever-env
 
+      # Fase 8.5 (E-08) — a CSP versionada não libera API nenhuma: este arquivo TEMPORÁRIO (ignorado pelo Git, removido
+      # no passo `if: always()` abaixo) libera no `connect-src` SOMENTE a origem exata da MESMA URL do build. O valor
+      # do secret nunca é exibido.
+      - name: Criar a CSP de produção temporária (origem exata da API)
+        env:
+          VITE_API_URL: ${{ secrets.PDV_API_URL }}
+        run: bun --no-env-file scripts/release/conferir-release.ts escrever-csp
+
       # `tauri build` executa o `beforeBuildCommand` (`bun run build:desktop`, com a guarda da F.9) e empacota.
       # `--bundles nsis` + `bundle.targets: ["nsis"]`: duas travas para um único instalador, sem MSI.
+      # `--config`: mescla a CSP de produção (Fase 8.5) à configuração versionada.
       - name: Build Tauri (somente NSIS)
-        run: bun run tauri:build --bundles nsis
+        run: bun run tauri:build --bundles nsis --config src-tauri/tauri.csp-producao.json
 
       - name: Conferir o instalador (único, nome e versão, não vazio, SHA-256)
         id: instalador
@@ -137,10 +146,10 @@ jobs:
         # Tag pela variável de ambiente padrão GITHUB_REF_NAME — nunca interpolada no comando.
         run: bun --no-env-file scripts/release/conferir-release.ts artefato "$GITHUB_REF_NAME"
 
-      - name: Remover .env.production.local temporário
+      - name: Remover .env.production.local e a CSP de produção temporários
         if: always()
         shell: bash
-        run: rm -f .env.production.local
+        run: rm -f .env.production.local src-tauri/tauri.csp-producao.json
 
       # Só roda se tudo acima passou. Anexa SOMENTE o instalador NSIS. `--verify-tag`: usa a tag existente e
       # nunca cria outra. `--draft`: a release não é publicada nem anunciada automaticamente.

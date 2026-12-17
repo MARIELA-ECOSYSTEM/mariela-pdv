@@ -1,6 +1,8 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+/* Fase 8.5 (E-10) — fontes locais (antes: Google Fonts em tempo de execução). */
+@import "./assets/fonts/fonts.css";
 
 @custom-variant dark (&:is(.dark *));
 

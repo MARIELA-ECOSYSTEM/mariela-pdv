@@ -19,7 +19,8 @@ export const authApi: PdvAuthPort = {
       codigo: payload.login,
       senha: payload.senha,
     });
-    PdvTokenStorage.setTokens(resposta.accessToken, resposta.refreshToken);
+    // Fase 8.5 (E-09) — aguarda a gravação no cofre (o resultado é conferido pelo PdvAuthProvider).
+    await PdvTokenStorage.setTokens(resposta.accessToken, resposta.refreshToken);
     // O vendedor pode não vir no login; nesse caso GET /auth/me é a fonte.
     return resposta.vendedor ?? (await PdvApiClient.get<PdvVendedor>(`${PDV_API_PREFIX}/auth/me`));
   },
@@ -33,7 +34,8 @@ export const authApi: PdvAuthPort = {
         await PdvApiClient.post<void>(`${PDV_API_PREFIX}/auth/logout`, { refreshToken });
       }
     } finally {
-      PdvTokenStorage.clear();
+      // Fase 8.5 (E-09) — apaga a credencial do cofre antes de concluir o logout.
+      await PdvTokenStorage.clear();
     }
   },
 

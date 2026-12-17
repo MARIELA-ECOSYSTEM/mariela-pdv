@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PdvTokenStorage } from "@/lib/pdv-token-storage";
+import { criarCofreSessao } from "@/lib/cofre-sessao";
+import { criarTransporteFalso, type CredencialFalsa } from "@/lib/cofre-sessao.fake";
+import { PdvTokenStorage, _redefinirSessaoParaTestes } from "@/lib/pdv-token-storage";
 import { PDV_REFRESH_TIMEOUT_MS } from "@/config/pdv.config";
 import {
   CODIGO_SESSAO_NAO_RENOVADA,
@@ -146,6 +148,32 @@ describe("PdvApiClient", () => {
     await expect(PdvApiClient.get("/api/v1/pdv/auth/me")).resolves.toEqual({ ok: true });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(PdvTokenStorage.getAccessToken()).toBe("access-novo");
+  });
+
+  it("Fase 8.5 (E-09): o par renovado (refresh rotativo) é gravado no cofre ANTES de repetir a requisição", async () => {
+    const ACCESS_1 = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.YXNzaW5hdHVyYQ";
+    const ACCESS_2 = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJiIn0.cmVub3ZhZG8";
+    const REFRESH_1 = "refresh_sintetico_0123456789abcdefghij";
+    const REFRESH_2 = "refresh_renovado_9876543210zyxwvutsr";
+    const credencial: CredencialFalsa = { conteudo: null };
+    _redefinirSessaoParaTestes(criarCofreSessao(criarTransporteFalso(credencial)));
+    await PdvTokenStorage.setTokens(ACCESS_1, REFRESH_1);
+    let noCofreAoRepetir: unknown = null;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/auth/refresh")) {
+        return jsonResponse({ data: { accessToken: ACCESS_2, refreshToken: REFRESH_2 } });
+      }
+      if (PdvTokenStorage.getAccessToken() === ACCESS_2) {
+        noCofreAoRepetir = JSON.parse(credencial.conteudo ?? "null");
+        return jsonResponse({ data: { ok: true } });
+      }
+      return jsonResponse({}, 401);
+    });
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    await expect(PdvApiClient.get("/api/v1/pdv/auth/me")).resolves.toEqual({ ok: true });
+    expect(noCofreAoRepetir).toEqual({ v: 1, accessToken: ACCESS_2, refreshToken: REFRESH_2 });
+    expect(JSON.stringify({ ...localStorage })).not.toContain(REFRESH_2);
   });
 
   it("refresh concorrente: um único POST /auth/refresh para várias chamadas", async () => {

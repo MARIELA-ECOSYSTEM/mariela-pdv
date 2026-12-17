@@ -6,6 +6,8 @@
  *   bun --no-env-file scripts/release/conferir-release.ts config <tag>   tag × versões e distribuição NSIS
  *   bun --no-env-file scripts/release/conferir-release.ts url            VITE_API_URL (variável de ambiente)
  *   bun --no-env-file scripts/release/conferir-release.ts escrever-env   cria o .env.production.local temporário
+ *   bun --no-env-file scripts/release/conferir-release.ts escrever-csp   cria src-tauri/tauri.csp-producao.json
+ *                                                                        (CSP com a origem exata da API — Fase 8.5)
  *   bun --no-env-file scripts/release/conferir-release.ts artefato <tag> confere o instalador e calcula o SHA-256
  *
  * Nunca imprime o valor de VITE_API_URL. Sai com código 1 (e `::error::`) em qualquer problema.
@@ -21,7 +23,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  ARQUIVO_CSP_PRODUCAO,
   conteudoEnvProducao,
+  overlayCspProducao,
   nomeInstaladorEsperado,
   notasDaRelease,
   problemasDaRelease,
@@ -69,6 +73,19 @@ switch (modo) {
     console.log(`${ARQUIVO_ENV} temporário criado (valores não exibidos).`);
     break;
   }
+  case "escrever-csp": {
+    // Fase 8.5 (E-08) — CSP de produção com a origem EXATA da API do build (valor não exibido).
+    const { problemas, conteudo } = overlayCspProducao(
+      ler("src-tauri/tauri.conf.json"),
+      process.env["VITE_API_URL"],
+    );
+    if (problemas.length || !conteudo) falhar(problemas);
+    if (existsSync(ARQUIVO_CSP_PRODUCAO))
+      falhar([`${ARQUIVO_CSP_PRODUCAO} já existe — não será sobrescrito.`]);
+    writeFileSync(ARQUIVO_CSP_PRODUCAO, conteudo, "utf8");
+    console.log(`${ARQUIVO_CSP_PRODUCAO} temporário criado (origem da API não exibida).`);
+    break;
+  }
   case "artefato": {
     const versao = versaoDaTag(tag);
     if (!versao) falhar([`A tag "${tag ?? ""}" não está no formato vX.Y.Z.`]);
@@ -109,5 +126,7 @@ switch (modo) {
     break;
   }
   default:
-    falhar([`Modo desconhecido: "${modo ?? ""}". Use config, url, escrever-env ou artefato.`]);
+    falhar([
+      `Modo desconhecido: "${modo ?? ""}". Use config, url, escrever-env, escrever-csp ou artefato.`,
+    ]);
 }
