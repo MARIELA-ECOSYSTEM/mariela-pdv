@@ -171,7 +171,7 @@ export interface PdvVendaCriada {
   valorPago?: number | undefined;
   valorPendente?: number | undefined;
   formaPagamento?: string | undefined;
-  totalParcelas?: number | undefined;
+  // Fase 8.3 (F-12) — sem `totalParcelas`: as parcelas do saldo são as próprias `parcelas` registradas.
   pagamentos?: PdvVendaPagamentoRegistrado[] | undefined;
   parcelas?: PdvVendaParcelaRegistrada[] | undefined;
 }

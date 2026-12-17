@@ -168,7 +168,6 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
     valorPago,
     valorPendente,
     formaPagamento: recebidos[0]?.forma ?? (fiado ? "FIADO" : "A definir"),
-    totalParcelas,
     pagamentos: recebidos.map((p) => ({
       forma: p.forma,
       valor: p.valor,

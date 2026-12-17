@@ -45,7 +45,6 @@ function venda(extra: Partial<PdvVendaCriada> = {}): PdvVendaCriada {
     valorPago: 100,
     valorPendente: 0,
     formaPagamento: "PIX",
-    totalParcelas: 1,
     pagamentos: [{ forma: "PIX", valor: 100, parcelas: 1 }],
     parcelas: [],
     ...extra,
@@ -194,13 +193,55 @@ describe("modelo do comprovante", () => {
         clienteNome: "Ana Souza",
         valorPago: 40,
         valorPendente: 60,
-        totalParcelas: 2,
         pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1 }],
         parcelas,
       }),
     )!;
     expect(m.situacao).toBe("parcial");
     expect(m.aReceber).toEqual({ valor: 60, parcelas });
+  });
+
+  it("F-12: as parcelas do saldo vêm das parcelas registradas, mesmo se a resposta trouxer `totalParcelas` divergente", () => {
+    const parcelas = [
+      { numero: 1, total: 3, valor: 20, vencimento: "2026-12-05T14:30:00.000Z", pagoEm: null },
+      { numero: 2, total: 3, valor: 20, vencimento: "2027-01-04T14:30:00.000Z", pagoEm: null },
+      { numero: 3, total: 3, valor: 20, vencimento: "2027-02-03T14:30:00.000Z", pagoEm: null },
+    ];
+    const resposta = {
+      ...venda({
+        clienteId: "c1",
+        valorPago: 40,
+        valorPendente: 60,
+        pagamentos: [{ forma: "PIX", valor: 40, parcelas: 1 }],
+        parcelas,
+      }),
+      totalParcelas: 1,
+    } as unknown as PdvVendaCriada;
+    const m = montarModeloComprovante(copiarVendaConfirmada(resposta))!;
+    expect(m.aReceber?.parcelas).toHaveLength(3);
+    expect(m.aReceber?.parcelas.reduce((s, p) => s + p.valor, 0)).toBe(60);
+  });
+
+  it("F-12: várias formas recebidas + Fiado — cada forma com o seu valor, saldo à parte", () => {
+    const m = montarModeloComprovante(
+      venda({
+        clienteId: "c1",
+        valorFinal: 100,
+        valorPago: 70,
+        valorPendente: 30,
+        pagamentos: [
+          { forma: "DINHEIRO", valor: 20, parcelas: 1 },
+          { forma: "PIX", valor: 50, parcelas: 1 },
+        ],
+        parcelas: [{ numero: 1, total: 1, valor: 30, vencimento: "2026-12-05T14:30:00.000Z" }],
+      }),
+    )!;
+    expect(m.pagamentos.map((p) => [p.rotulo, p.valor])).toEqual([
+      ["Dinheiro", 20],
+      ["PIX", 50],
+    ]);
+    expect(m.aReceber).toEqual({ valor: 30, parcelas: [expect.objectContaining({ valor: 30 })] });
+    expect(m.situacao).toBe("parcial");
   });
 
   it("100% Fiado: situação a receber, sem pagamentos no ato", () => {
@@ -252,6 +293,7 @@ describe("cópias guardadas", () => {
     const resposta = {
       ...venda(),
       historico: [{ tipo: "criacao" }],
+      totalParcelas: 1,
       pagamentos: [
         {
           forma: "Cartão de Crédito",
@@ -265,6 +307,8 @@ describe("cópias guardadas", () => {
     const copia = copiarVendaConfirmada(resposta);
 
     expect(copia).not.toHaveProperty("historico");
+    // F-12: o contador antigo não é guardado na cópia do comprovante.
+    expect(copia).not.toHaveProperty("totalParcelas");
     expect(copia.pagamentos?.[0]).not.toHaveProperty("tarifaAplicada");
     // Fase 5.2: a modalidade da resposta não é usada pelo comprovante (a forma já diz tudo).
     expect(copia.pagamentos?.[0]).not.toHaveProperty("modalidade");

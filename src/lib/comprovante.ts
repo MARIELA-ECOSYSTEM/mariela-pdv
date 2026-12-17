@@ -85,7 +85,7 @@ export function copiarVendaConfirmada(venda: PdvVendaCriada): PdvVendaCriada {
     valorPago: venda.valorPago,
     valorPendente: venda.valorPendente,
     formaPagamento: venda.formaPagamento,
-    totalParcelas: venda.totalParcelas,
+    // Fase 8.3 (F-12) — `totalParcelas` não é copiado: a quantidade de parcelas é `parcelas.length`.
     pagamentos: venda.pagamentos?.map(copiarPagamento),
     parcelas: venda.parcelas?.map(copiarParcela),
   };

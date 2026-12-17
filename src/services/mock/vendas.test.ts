@@ -50,7 +50,9 @@ describe("venda mock", () => {
     const venda = montarVendaMock(PAYLOAD, "chave-mock-fiado");
     expect(venda.pagamentos).toEqual([expect.objectContaining({ forma: "PIX", valor: 89.9 })]);
     expect(venda.pagamentos?.[0]).not.toHaveProperty("modalidade");
-    expect(venda.totalParcelas).toBe(3);
+    // F-12 — o parcelamento do saldo é lido das parcelas registradas, não de um contador.
+    expect(venda.parcelas).toHaveLength(3);
+    expect(venda).not.toHaveProperty("totalParcelas");
   });
 
   it("Fase 5.2: o mock recusa como o Backend (soma diferente, FIADO sem cliente, campos antigos)", () => {
