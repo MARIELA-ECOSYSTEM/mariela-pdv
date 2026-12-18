@@ -15,7 +15,7 @@ import {
   encontrarAdquirente,
   parcelasPermitidas,
   suportaModalidade,
-  valorParcela,
+  textoDasParcelas,
 } from "@/lib/adquirente";
 import { arredondarCentavos } from "@/lib/desconto";
 import type { ListaCarregada } from "@/features/pagamento/useOpcoesPagamento";
@@ -80,7 +80,7 @@ function ResumoFiado({
         </p>
         {pagamento.valor > 0 && (
           <p className="font-medium text-foreground">
-            {parcelas}x de {formatMoeda(valorParcela(pagamento.valor, parcelas))}
+            {textoDasParcelas(pagamento.valor, parcelas)}
           </p>
         )}
       </div>
@@ -199,7 +199,7 @@ function ResumoCartao({
 
       {credito && parcelas > 1 && pagamento.valor > 0 && (
         <p className="text-[0.7rem] font-medium text-foreground">
-          {parcelas}x de {formatMoeda(valorParcela(pagamento.valor, parcelas))}
+          {textoDasParcelas(pagamento.valor, parcelas)}
         </p>
       )}
     </div>

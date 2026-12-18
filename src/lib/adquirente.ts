@@ -6,6 +6,7 @@
  * a configuração/API os informa — o backend segue autoridade dos valores finais.
  */
 import { arredondarCentavos } from "@/lib/desconto";
+import { formatMoeda } from "@/lib/format";
 import type { PdvAdquirente, PdvModalidadeCartao } from "@/types/adquirente";
 
 export function encontrarAdquirente(
@@ -50,4 +51,31 @@ export function valorParcela(valor: number, parcelas: number | undefined): numbe
   const n = Math.max(1, Math.floor(parcelas ?? 1));
   if (!Number.isFinite(valor) || valor <= 0) return 0;
   return arredondarCentavos(valor / n);
+}
+
+/**
+ * Fase 8.6 (C-11/O-07) — divisão em centavos como o backend grava as parcelas do FIADO (`montarParcelas`): todas com
+ * o valor arredondado da divisão e a ÚLTIMA com o resto, para a soma fechar exatamente. `null` para valor inválido.
+ */
+export function valoresDasParcelas(
+  valor: number,
+  parcelas: number | undefined,
+): { quantidade: number; valor: number; ultima: number } | null {
+  const quantidade = Math.max(1, Math.floor(parcelas ?? 1));
+  if (!Number.isFinite(valor) || valor <= 0) return null;
+  const base = arredondarCentavos(valor / quantidade);
+  const ultima = arredondarCentavos(valor - base * (quantidade - 1));
+  return { quantidade, valor: base, ultima };
+}
+
+/**
+ * Texto das parcelas para o operador: "3x de R$ 50,00" quando a divisão é exata; senão diz o valor da última
+ * ("3x — 2 de R$ 33,33 e a última de R$ 33,34"), em vez de um "3x de R$ 33,33" que não soma o total.
+ */
+export function textoDasParcelas(valor: number, parcelas: number | undefined): string {
+  const divisao = valoresDasParcelas(valor, parcelas);
+  if (!divisao) return "";
+  const { quantidade, valor: base, ultima } = divisao;
+  if (quantidade === 1 || ultima === base) return `${quantidade}x de ${formatMoeda(base)}`;
+  return `${quantidade}x — ${quantidade - 1} de ${formatMoeda(base)} e a última de ${formatMoeda(ultima)}`;
 }

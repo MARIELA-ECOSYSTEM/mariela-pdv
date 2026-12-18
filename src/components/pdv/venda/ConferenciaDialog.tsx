@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { formatMoeda } from "@/lib/format";
 import { aplicarTroco, rotuloDaForma } from "@/lib/pagamento";
-import { encontrarAdquirente, valorParcela } from "@/lib/adquirente";
+import { encontrarAdquirente, textoDasParcelas } from "@/lib/adquirente";
 import { totaisDoItem, type PdvPagamentoTotais, type PdvVendaTotais } from "@/lib/venda-totais";
 import type { PdvAdquirente } from "@/types/adquirente";
 import type { PdvItemCarrinho } from "@/types/carrinho";
@@ -238,9 +238,7 @@ export function ConferenciaDialog({
                   const fiado = p.forma === "FIADO";
                   const parcelado =
                     (p.forma === "CARTAO_DE_CREDITO" || fiado) && !!p.parcelas && p.parcelas > 1;
-                  const parcelasTexto = parcelado
-                    ? `${p.parcelas}x de ${formatMoeda(valorParcela(p.valor, p.parcelas))}`
-                    : null;
+                  const parcelasTexto = parcelado ? textoDasParcelas(p.valor, p.parcelas) : null;
                   return (
                     <li key={p.id} className="flex items-center justify-between gap-3 p-3">
                       <div className="min-w-0">

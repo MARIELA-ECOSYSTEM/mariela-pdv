@@ -23,9 +23,12 @@ serde_json = "1"
 # Fase 8.5 (E-09) — Windows Credential Manager (CredReadW/CredWriteW/CredDeleteW). Mesma versão que o Tauri já usa
 # (0.61.2, no Cargo.lock) e a mesma do Backoffice; só habilita as features das APIs de credencial.
 [target.'cfg(windows)'.dependencies]
+# Fase 8.6 (item 14) — + mutex nomeado de instância única (CreateMutexW) e aviso nativo (MessageBoxW), como no Backoffice.
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security_Credentials",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 # Fase 8.5 (E-09) — runtime de testes do Tauri (`tauri::test`) para validar a ACL dos comandos de sessão

@@ -178,7 +178,8 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
       valorPendente > 0
         ? Array.from({ length: totalParcelas }, (_, i) => {
             const vencimento = new Date(agora);
-            vencimento.setDate(vencimento.getDate() + i * 30);
+            // Fase 8.6 (C-10) — como o backend: a 1ª parcela vence 30 dias após a venda (a n-ésima, n × 30).
+            vencimento.setDate(vencimento.getDate() + (i + 1) * 30);
             return {
               numero: i + 1,
               total: totalParcelas,

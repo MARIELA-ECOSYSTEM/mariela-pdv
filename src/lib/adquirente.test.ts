@@ -4,6 +4,8 @@ import {
   encontrarAdquirente,
   parcelasPermitidas,
   suportaModalidade,
+  textoDasParcelas,
+  valoresDasParcelas,
   valorParcela,
 } from "./adquirente";
 import type { PdvAdquirente } from "@/types/adquirente";
@@ -63,5 +65,22 @@ describe("valor da parcela", () => {
     expect(valorParcela(299.9, 3)).toBe(99.97);
     expect(valorParcela(300, 1)).toBe(300);
     expect(valorParcela(0, 3)).toBe(0);
+  });
+});
+
+describe("Fase 8.6 (C-11/O-07) — parcelas com o resto na última", () => {
+  it("divide em centavos com o resto na última parcela (como o backend grava o FIADO)", () => {
+    expect(valoresDasParcelas(100, 3)).toEqual({ quantidade: 3, valor: 33.33, ultima: 33.34 });
+    expect(valoresDasParcelas(300, 6)).toEqual({ quantidade: 6, valor: 50, ultima: 50 });
+    expect(valoresDasParcelas(0.05, 3)).toEqual({ quantidade: 3, valor: 0.02, ultima: 0.01 });
+    expect(valoresDasParcelas(0, 3)).toBeNull();
+  });
+
+  it("o texto diz o valor da última quando a divisão não é exata", () => {
+    expect(textoDasParcelas(300, 3).replace(/\s/g, " ")).toBe("3x de R$ 100,00");
+    expect(textoDasParcelas(100, 3).replace(/\s/g, " ")).toBe(
+      "3x — 2 de R$ 33,33 e a última de R$ 33,34",
+    );
+    expect(textoDasParcelas(99.99, 1).replace(/\s/g, " ")).toBe("1x de R$ 99,99");
   });
 });

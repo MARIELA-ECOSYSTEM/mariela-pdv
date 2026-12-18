@@ -241,7 +241,8 @@ describe("Fase 5.2 — tela de pagamento com a lista fechada", () => {
     expect(opcoes).toEqual(Array.from({ length: 12 }, (_, i) => `${i + 1}x`));
     expect(fiado.textContent).toContain("A receber (Fiado)");
     expect(fiado.textContent).toContain("não é dinheiro recebido agora");
-    expect(fiado.textContent).toMatch(/3x de R\$\s96,63/);
+    // Fase 8.6 (O-07) — 289,90 em 3x não é "3x de 96,63" (somaria 289,89): a última leva o resto, como o backend grava.
+    expect(fiado.textContent).toMatch(/3x — 2 de R\$\s96,63 e a última de R\$\s96,64/);
     expect((botao("Fiado") as HTMLButtonElement).disabled).toBe(true);
   });
 
