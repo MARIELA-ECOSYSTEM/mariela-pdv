@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Search, UserRound, TriangleAlert } from "lucide-react";
+import { Search, UserPlus, UserRound, TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,14 +17,20 @@ export function ClienteBusca({
   ativo = true,
   autoFocus = false,
   alturaLista = "max-h-72",
+  buscaInicial = "",
   onSelecionar,
+  onCadastrar,
 }: {
   ativo?: boolean;
   autoFocus?: boolean;
   alturaLista?: string;
+  /** Item 3 — termo já digitado (ex.: volta do cadastro com o telefone duplicado). */
+  buscaInicial?: string;
   onSelecionar: (cliente: PdvCliente) => void;
+  /** Item 3 — "Cadastrar novo cliente"; recebe o termo digitado para pré-preencher o formulário. */
+  onCadastrar?: (busca: string) => void;
 }) {
-  const [busca, setBusca] = useState("");
+  const [busca, setBusca] = useState(buscaInicial);
   const [estado, setEstado] = useState<RequestState>("idle");
   const [resultados, setResultados] = useState<PdvCliente[]>([]);
 
@@ -65,6 +72,17 @@ export function ClienteBusca({
             className="h-11 pl-10"
           />
         </div>
+        {onCadastrar && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2 w-full"
+            onClick={() => onCadastrar(busca)}
+          >
+            <UserPlus className="size-4" /> Cadastrar novo cliente
+          </Button>
+        )}
       </div>
 
       <div className={cn("min-h-0 flex-1 space-y-2 overflow-y-auto pr-1", alturaLista)}>

@@ -19,7 +19,8 @@ import type { PdvDataSource } from "@/services/ports";
 import type { PdvBuscaParams, PdvPagina } from "@/types/api";
 import type { PdvLoginPayload, PdvVendedor } from "@/types/auth";
 import type { PdvCaixa } from "@/types/caixa";
-import type { PdvCliente } from "@/types/cliente";
+import type { PdvCliente, PdvClienteCadastro } from "@/types/cliente";
+import { digitosDoTelefone, validarCadastroCliente } from "@/lib/cliente-cadastro";
 import type { PdvDesconto } from "@/types/desconto";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvFormaPagamento } from "@/types/pagamento";
@@ -35,6 +36,9 @@ function contemTermo(texto: string | undefined | null, termo: string): boolean {
 }
 
 let caixaMock: PdvCaixa | null = null;
+
+/** Item 3 — clientes cadastrados pela tela em modo mock (somem ao recarregar). */
+const clientesCadastradosMock: PdvCliente[] = [];
 
 /** G.2 — vendas fictícias por chave: mesma chave → mesma venda (como o backend). */
 const vendasMock = new Map<string, PdvVendaCriada>();
@@ -148,7 +152,9 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
   const valorPendente = fiado ? centavos(fiado.valor) : 0;
   const totalParcelas = fiado ? (fiado.parcelas ?? 1) : 1;
   const valorParcela = centavos(valorPendente / totalParcelas);
-  const cliente = MOCK_CLIENTES.find((c) => c.id === payload.clienteId);
+  const cliente = [...MOCK_CLIENTES, ...clientesCadastradosMock].find(
+    (c) => c.id === payload.clienteId,
+  );
   return {
     id: `mock-venda-${idempotencyKey.slice(0, 8)}`,
     codigo: `VENDA-MOCK-${String(sequencial).padStart(4, "0")}`,
@@ -270,7 +276,7 @@ export const mockDataSource: PdvDataSource = {
     listar(params?: PdvBuscaParams): Promise<PdvCliente[]> {
       const termo = (params?.busca ?? "").trim().toLowerCase();
       const digitos = termo.replace(/\D/g, "");
-      const lista = MOCK_CLIENTES.filter(
+      const lista = [...MOCK_CLIENTES, ...clientesCadastradosMock].filter(
         (c) =>
           !termo ||
           contemTermo(c.nome, termo) ||
@@ -278,6 +284,40 @@ export const mockDataSource: PdvDataSource = {
           (digitos.length > 0 && (c.telefone ?? "").replace(/\D/g, "").includes(digitos)),
       );
       return espera(lista, 350);
+    },
+    /**
+     * Item 3 — cadastro FICTÍCIO em memória (só para operar a tela em mock), com as mesmas recusas do backend: campos
+     * inválidos → 400 e telefone já cadastrado (comparando só os dígitos) → 409, com as mesmas mensagens.
+     */
+    async criar(payload: PdvClienteCadastro): Promise<PdvCliente> {
+      await espera(null, 500);
+      const { erros, payload: corpo } = validarCadastroCliente({
+        nome: payload.nome ?? "",
+        telefone: payload.telefone ?? "",
+        dataNascimento: payload.dataNascimento ?? "",
+        observacao: payload.observacao ?? "",
+      });
+      const primeiroErro = Object.values(erros)[0];
+      if (primeiroErro) throw new PdvHttpError(primeiroErro, 400, "VALIDATION_ERROR");
+      const digitos = digitosDoTelefone(corpo.telefone);
+      const todos = [...MOCK_CLIENTES, ...clientesCadastradosMock];
+      if (todos.some((c) => digitosDoTelefone(c.telefone ?? "") === digitos)) {
+        throw new PdvHttpError(
+          "Já existe um cliente cadastrado com este telefone.",
+          409,
+          "CONFLICT",
+        );
+      }
+      const numero = todos.length + 1;
+      const cliente: PdvCliente = {
+        id: `mock-cliente-${numero}`,
+        codigo: `CLI-${String(numero).padStart(4, "0")}`,
+        nome: corpo.nome,
+        foto: null,
+        telefone: corpo.telefone,
+      };
+      clientesCadastradosMock.push(cliente);
+      return cliente;
     },
   },
 

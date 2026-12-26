@@ -13,7 +13,7 @@ import type { PdvAdquirente } from "@/types/adquirente";
 import type { PdvBuscaParams, PdvPagina } from "@/types/api";
 import type { PdvLoginPayload, PdvVendedor } from "@/types/auth";
 import type { PdvCaixa } from "@/types/caixa";
-import type { PdvCliente } from "@/types/cliente";
+import type { PdvCliente, PdvClienteCadastro } from "@/types/cliente";
 import type { PdvFormaPagamento } from "@/types/pagamento";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
@@ -44,6 +44,11 @@ export interface PdvProdutosPort {
 export interface PdvClientesPort {
   /** GET /api/v1/pdv/clientes — envelope { data, meta }. */
   listar(params?: PdvBuscaParams): Promise<PdvCliente[]>;
+  /**
+   * Item 3 do backlog — POST /api/v1/pdv/clientes: cadastra e devolve o cliente
+   * no mesmo formato da busca. Telefone já cadastrado → 409 (`PdvHttpError`).
+   */
+  criar(payload: PdvClienteCadastro): Promise<PdvCliente>;
 }
 
 export interface PdvPagamentosPort {
