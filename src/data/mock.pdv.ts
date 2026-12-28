@@ -7,7 +7,7 @@
  * cor com `tamanhos[]` próprios, cada tamanho com seu próprio id — nunca uma
  * combinação cor+tamanho achatada num único id fabricado.
  */
-import type { PdvAdquirente } from "@/types/adquirente";
+import { BANDEIRAS, type PdvAdquirente } from "@/types/adquirente";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvCliente } from "@/types/cliente";
 import type { PdvFormaPagamento } from "@/types/pagamento";
@@ -281,20 +281,27 @@ export const MOCK_FORMAS_PAGAMENTO: PdvFormaPagamento[] = [
   },
 ];
 
-/** Mesmo formato de GET /pdv/pagamentos/adquirentes (AdquirentePdv). */
+const TODAS_AS_BANDEIRAS = [...BANDEIRAS];
+
+/**
+ * Mesmo formato de GET /pdv/pagamentos/adquirentes (AdquirentePdv, Item 4): combinações e bandeiras, sem percentuais.
+ * Item 4 — só até 3x (sem acréscimo à cliente): o PDV não calcula acréscimo nem em modo de demonstração; o crédito
+ * acima de 3x é operado contra o Backend real, que calcula a prévia.
+ */
 export const MOCK_ADQUIRENTES: PdvAdquirente[] = [
   {
     id: "mock-adq-1",
     nome: "Maquininha A",
     modalidades: {
-      debito: { tarifaPercentual: 1.39 },
+      debito: { bandeiras: TODAS_AS_BANDEIRAS },
       credito: {
         opcoes: [
-          { parcelas: 1, tarifaPercentual: 3.09 },
-          { parcelas: 2, tarifaPercentual: 4.2 },
-          { parcelas: 3, tarifaPercentual: 4.9 },
+          { parcelas: 1, bandeiras: TODAS_AS_BANDEIRAS },
+          { parcelas: 2, bandeiras: TODAS_AS_BANDEIRAS },
+          { parcelas: 3, bandeiras: ["VISA", "MASTERCARD", "ELO"] },
         ],
       },
+      pix: { disponivel: true },
     },
   },
   {
@@ -302,7 +309,8 @@ export const MOCK_ADQUIRENTES: PdvAdquirente[] = [
     nome: "Maquininha B",
     modalidades: {
       debito: null,
-      credito: { opcoes: [{ parcelas: 1, tarifaPercentual: 2.99 }] },
+      credito: { opcoes: [{ parcelas: 1, bandeiras: ["VISA", "MASTERCARD"] }] },
+      pix: { disponivel: true },
     },
   },
 ];

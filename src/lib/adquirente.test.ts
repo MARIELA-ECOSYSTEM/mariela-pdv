@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  ROTULO_BANDEIRA,
+  adquirentesParaPix,
+  ajustarBandeira,
+  bandeirasDisponiveis,
+  ehBandeira,
   ajustarParcelas,
   encontrarAdquirente,
   parcelasPermitidas,
@@ -14,13 +19,13 @@ const A: PdvAdquirente = {
   id: "a",
   nome: "Adquirente A",
   modalidades: {
-    debito: { tarifaPercentual: 1.39 },
+    debito: { bandeiras: ["VISA", "MASTERCARD"] },
     credito: {
       opcoes: [
-        { parcelas: 1, tarifaPercentual: 3 },
+        { parcelas: 1, bandeiras: ["VISA", "ELO"] },
         { parcelas: 2 },
         { parcelas: 3 },
-        { parcelas: 6, tarifaPercentual: 6.5 },
+        { parcelas: 6, bandeiras: ["AMERICAN_EXPRESS", "VISA"] },
         { parcelas: 10 },
       ],
     },
@@ -30,7 +35,7 @@ const A: PdvAdquirente = {
 const SEM_CREDITO: PdvAdquirente = {
   id: "b",
   nome: "Adquirente B",
-  modalidades: { debito: { tarifaPercentual: null } },
+  modalidades: { debito: { bandeiras: [] } },
 };
 
 describe("configuração da adquirente", () => {
@@ -56,6 +61,44 @@ describe("configuração da adquirente", () => {
   it("encontra a adquirente escolhida", () => {
     expect(encontrarAdquirente([A, SEM_CREDITO], "b")?.nome).toBe("Adquirente B");
     expect(encontrarAdquirente([A], undefined)).toBeUndefined();
+  });
+});
+
+describe("Item 4 — bandeiras e PIX", () => {
+  it("bandeiras da combinação vêm da adquirente, na ordem oficial; parcela/combinação sem bandeira = vazio", () => {
+    expect(bandeirasDisponiveis(A, "debito", 1)).toEqual(["VISA", "MASTERCARD"]);
+    expect(bandeirasDisponiveis(A, "credito", 6)).toEqual(["VISA", "AMERICAN_EXPRESS"]);
+    expect(bandeirasDisponiveis(A, "credito", 2)).toEqual([]);
+    expect(bandeirasDisponiveis(A, "credito", 4)).toEqual([]);
+    expect(bandeirasDisponiveis(SEM_CREDITO, "debito", 1)).toEqual([]);
+    expect(bandeirasDisponiveis(undefined, "debito", 1)).toEqual([]);
+  });
+
+  it("código desconhecido vindo da API é ignorado (lista fechada)", () => {
+    const comLixo: PdvAdquirente = {
+      id: "x",
+      nome: "X",
+      modalidades: { debito: { bandeiras: ["VISA", "DINERS" as never] } },
+    };
+    expect(bandeirasDisponiveis(comLixo, "debito", 1)).toEqual(["VISA"]);
+    expect(ehBandeira("DINERS")).toBe(false);
+    expect(ehBandeira("ELO")).toBe(true);
+  });
+
+  it("a bandeira escolhida só continua se aceita na nova combinação", () => {
+    expect(ajustarBandeira(A, "credito", 6, "VISA")).toBe("VISA");
+    expect(ajustarBandeira(A, "credito", 1, "AMERICAN_EXPRESS")).toBeUndefined();
+    expect(ajustarBandeira(A, "credito", 6, undefined)).toBeUndefined();
+  });
+
+  it("PIX: só as adquirentes marcadas pelo Backend (pix.disponivel)", () => {
+    const comPix: PdvAdquirente = {
+      ...SEM_CREDITO,
+      id: "p",
+      modalidades: { pix: { disponivel: true } },
+    };
+    expect(adquirentesParaPix([A, comPix]).map((a) => a.id)).toEqual(["p"]);
+    expect(ROTULO_BANDEIRA.AMERICAN_EXPRESS).toBe("American Express");
   });
 });
 

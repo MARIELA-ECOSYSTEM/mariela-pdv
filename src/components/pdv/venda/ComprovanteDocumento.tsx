@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { formatMoeda } from "@/lib/format";
 import type { ModeloComprovante } from "@/lib/comprovante";
 import { cn } from "@/lib/utils";
@@ -228,7 +228,24 @@ export function ComprovanteDocumento({
           <p className="text-sm text-zinc-500">Nenhum pagamento no ato.</p>
         ) : (
           modelo.pagamentos.map((p, i) => (
-            <Linha key={i} rotulo={p.rotulo} valor={formatMoeda(p.valor)} testId="pagamento" />
+            <Fragment key={i}>
+              <Linha rotulo={p.rotulo} valor={formatMoeda(p.valor)} testId="pagamento" />
+              {/* Item 4 — crédito com acréscimo do parcelamento: o que a cliente pagou no cartão. */}
+              {p.valorCobrado !== null && (
+                <>
+                  <Linha
+                    rotulo="Acréscimo do parcelamento"
+                    valor={formatMoeda(p.acrescimo)}
+                    testId="acrescimo"
+                  />
+                  <Linha
+                    rotulo="Cobrado no cartão"
+                    valor={formatMoeda(p.valorCobrado)}
+                    testId="cobrado"
+                  />
+                </>
+              )}
+            </Fragment>
           ))
         )}
         {(totais.valorPago !== null || aReceber) && (

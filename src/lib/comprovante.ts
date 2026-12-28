@@ -6,6 +6,7 @@
  * carrinho local: os números são repassados exatamente como registrados.
  * Funções puras — sem React, sem rede, sem efeitos sobre a venda.
  */
+import { ROTULO_BANDEIRA, ehBandeira } from "@/lib/adquirente";
 import { rotuloDaForma } from "@/lib/pagamento";
 import type { PdvCliente } from "@/types/cliente";
 import type {
@@ -46,12 +47,29 @@ const copiarItem = (i: PdvVendaItemRegistrado): PdvVendaItemRegistrado => ({
   subtotal: i.subtotal,
 });
 
-const copiarPagamento = (p: PdvVendaPagamentoRegistrado): PdvVendaPagamentoRegistrado => ({
-  forma: p.forma,
-  valor: p.valor,
-  parcelas: p.parcelas,
-  dataPagamento: p.dataPagamento,
-});
+/**
+ * Item 4 — do snapshot da tarifa, o comprovante guarda só a COBRANÇA à cliente (bandeira, acréscimo do parcelamento e
+ * total cobrado), nunca dados internos. Sem acréscimo, nada da tarifa é copiado.
+ */
+const copiarPagamento = (p: PdvVendaPagamentoRegistrado): PdvVendaPagamentoRegistrado => {
+  const tarifa = p.tarifaAplicada;
+  const acrescimo = typeof tarifa?.acrescimo === "number" ? tarifa.acrescimo : 0;
+  const valorCobrado = typeof tarifa?.valorCobrado === "number" ? tarifa.valorCobrado : null;
+  return {
+    forma: p.forma,
+    valor: p.valor,
+    parcelas: p.parcelas,
+    dataPagamento: p.dataPagamento,
+    ...(tarifa?.bandeira || (acrescimo > 0 && valorCobrado !== null)
+      ? {
+          tarifaAplicada: {
+            ...(tarifa?.bandeira ? { bandeira: tarifa.bandeira } : {}),
+            ...(acrescimo > 0 && valorCobrado !== null ? { acrescimo, valorCobrado } : {}),
+          },
+        }
+      : {}),
+  };
+};
 
 const copiarParcela = (p: PdvVendaParcelaRegistrada): PdvVendaParcelaRegistrada => ({
   numero: p.numero,
@@ -105,10 +123,15 @@ export interface ItemComprovante {
 
 export interface PagamentoComprovante {
   forma: string;
+  /** Valor da compra pago nesta forma (sem o acréscimo do parcelamento). */
   valor: number;
   parcelas: number;
-  /** Ex.: "Cartão de Crédito · 3x". */
+  /** Ex.: "Cartão de crédito · Visa · 6x". */
   rotulo: string;
+  /** Item 4 — acréscimo do parcelamento cobrado da cliente no cartão (0 = sem acréscimo). */
+  acrescimo: number;
+  /** Item 4 — total cobrado no cartão (compra + acréscimo); `null` sem acréscimo. */
+  valorCobrado: number | null;
 }
 
 export type SituacaoComprovante = "quitada" | "parcial" | "a_receber";
@@ -189,12 +212,23 @@ export function montarModeloComprovante(
     },
     pagamentos: (venda.pagamentos ?? []).map((p) => {
       const parcelas = p.parcelas ?? 1;
+      const bandeira = p.tarifaAplicada?.bandeira;
+      const acrescimo = p.tarifaAplicada?.acrescimo ?? 0;
+      const valorCobrado = acrescimo > 0 ? (p.tarifaAplicada?.valorCobrado ?? null) : null;
       return {
         forma: p.forma,
         valor: p.valor,
         parcelas,
         // Código → rótulo oficial (ex.: CARTAO_DE_CREDITO → "Cartão de crédito"); texto antigo fica como veio.
-        rotulo: parcelas > 1 ? `${rotuloDaForma(p.forma)} · ${parcelas}x` : rotuloDaForma(p.forma),
+        rotulo: [
+          rotuloDaForma(p.forma),
+          ehBandeira(bandeira) ? ROTULO_BANDEIRA[bandeira] : null,
+          parcelas > 1 ? `${parcelas}x` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        acrescimo: valorCobrado !== null ? acrescimo : 0,
+        valorCobrado,
       };
     }),
     aReceber: valorPendente > 0 ? { valor: valorPendente, parcelas: venda.parcelas ?? [] } : null,

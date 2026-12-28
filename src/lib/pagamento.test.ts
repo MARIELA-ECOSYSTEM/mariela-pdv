@@ -3,7 +3,7 @@
  * de POST /pdv/vendas. Funções puras, sem rede.
  */
 import { describe, expect, it } from "vitest";
-import type { PdvAdquirente } from "@/types/adquirente";
+import { BANDEIRAS, type PdvAdquirente } from "@/types/adquirente";
 import type { CodigoFormaPagamento } from "@/types/pagamento";
 import {
   aplicarTroco,
@@ -30,13 +30,13 @@ const STONE: PdvAdquirente = {
   id: "stone",
   nome: "Stone",
   modalidades: {
-    debito: { tarifaPercentual: 1.2 },
+    debito: { bandeiras: [...BANDEIRAS] },
     credito: {
       opcoes: [
-        { parcelas: 1, tarifaPercentual: 2.9 },
-        { parcelas: 2, tarifaPercentual: 3.5 },
-        { parcelas: 3, tarifaPercentual: 4.1 },
-        { parcelas: 6, tarifaPercentual: 5.5 },
+        { parcelas: 1, bandeiras: [...BANDEIRAS] },
+        { parcelas: 2, bandeiras: [...BANDEIRAS] },
+        { parcelas: 3, bandeiras: [...BANDEIRAS] },
+        { parcelas: 6, bandeiras: ["VISA", "MASTERCARD"] },
       ],
     },
   },
@@ -44,7 +44,10 @@ const STONE: PdvAdquirente = {
 const SO_CREDITO: PdvAdquirente = {
   id: "cielo",
   nome: "Cielo",
-  modalidades: { debito: null, credito: { opcoes: [{ parcelas: 1, tarifaPercentual: 3 }] } },
+  modalidades: {
+    debito: null,
+    credito: { opcoes: [{ parcelas: 1, bandeiras: ["VISA", "MASTERCARD"] }] },
+  },
 };
 const ADQ = [STONE, SO_CREDITO];
 
@@ -174,21 +177,45 @@ describe("formas individuais (total exato)", () => {
 
   it("CARTAO_DE_DEBITO: adquirente com débito e 1 parcela", () => {
     const linhas: LinhaPagamento[] = [
-      { forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone", parcelas: 1 },
+      {
+        forma: "CARTAO_DE_DEBITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 1,
+      },
     ];
     expect(valida(linhas, TOTAL, false)).toBeNull();
     expect(montarPagamentosParaEnvio(linhas, TOTAL)).toEqual([
-      { forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone", parcelas: 1 },
+      {
+        forma: "CARTAO_DE_DEBITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 1,
+      },
     ]);
   });
 
   it("CARTAO_DE_CREDITO: adquirente e parcelas configuradas nela", () => {
     const linhas: LinhaPagamento[] = [
-      { forma: "CARTAO_DE_CREDITO", valor: TOTAL, adquirenteId: "stone", parcelas: 6 },
+      {
+        forma: "CARTAO_DE_CREDITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 6,
+      },
     ];
     expect(valida(linhas, TOTAL, false)).toBeNull();
     expect(montarPagamentosParaEnvio(linhas, TOTAL)).toEqual([
-      { forma: "CARTAO_DE_CREDITO", valor: TOTAL, adquirenteId: "stone", parcelas: 6 },
+      {
+        forma: "CARTAO_DE_CREDITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 6,
+      },
     ]);
   });
 
@@ -214,14 +241,26 @@ describe("combinações (soma exata)", () => {
       "Dinheiro + cartão",
       [
         { forma: "DINHEIRO", valor: 89.9 },
-        { forma: "CARTAO_DE_CREDITO", valor: 300, adquirenteId: "stone", parcelas: 3 },
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: 300,
+          adquirenteId: "stone",
+          bandeira: "VISA",
+          parcelas: 3,
+        },
       ],
     ],
     [
       "PIX + cartão",
       [
         { forma: "PIX", valor: 189.9 },
-        { forma: "CARTAO_DE_DEBITO", valor: 200, adquirenteId: "stone", parcelas: 1 },
+        {
+          forma: "CARTAO_DE_DEBITO",
+          valor: 200,
+          adquirenteId: "stone",
+          bandeira: "VISA",
+          parcelas: 1,
+        },
       ],
     ],
     [
@@ -242,7 +281,13 @@ describe("combinações (soma exata)", () => {
       "Dinheiro + cartão + FIADO",
       [
         { forma: "DINHEIRO", valor: 50 },
-        { forma: "CARTAO_DE_CREDITO", valor: 139.9, adquirenteId: "cielo", parcelas: 1 },
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: 139.9,
+          adquirenteId: "cielo",
+          bandeira: "VISA",
+          parcelas: 1,
+        },
         { forma: "FIADO", valor: 200, parcelas: 4 },
       ],
     ],
@@ -295,12 +340,24 @@ describe("troco (só DINHEIRO)", () => {
 
   it("dinheiro inteiro absorvido pelo troco não é enviado (o DTO exige valor > 0)", () => {
     const linhas: LinhaPagamento[] = [
-      { forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone", parcelas: 1 },
+      {
+        forma: "CARTAO_DE_DEBITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 1,
+      },
       { forma: "DINHEIRO", valor: 20 },
     ];
     expect(calcularTroco(linhas, TOTAL)).toEqual({ troco: 20, excedente: 0 });
     expect(montarPagamentosParaEnvio(linhas, TOTAL)).toEqual([
-      { forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone", parcelas: 1 },
+      {
+        forma: "CARTAO_DE_DEBITO",
+        valor: TOTAL,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 1,
+      },
     ]);
   });
 
@@ -312,7 +369,13 @@ describe("troco (só DINHEIRO)", () => {
 
   it("troco em cartão: recusado", () => {
     const linhas: LinhaPagamento[] = [
-      { forma: "CARTAO_DE_CREDITO", valor: 400, adquirenteId: "stone", parcelas: 1 },
+      {
+        forma: "CARTAO_DE_CREDITO",
+        valor: 400,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 1,
+      },
     ];
     expect(valida(linhas)).toBe(mensagemExcedente(10.1));
   });
@@ -380,7 +443,15 @@ describe("validações", () => {
 
   it("débito com mais de uma parcela", () => {
     expect(
-      valida([{ forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone", parcelas: 2 }]),
+      valida([
+        {
+          forma: "CARTAO_DE_DEBITO",
+          valor: TOTAL,
+          adquirenteId: "stone",
+          bandeira: "VISA",
+          parcelas: 2,
+        },
+      ]),
     ).toBe("Cartão de débito é sempre em 1 parcela.");
   });
 
@@ -401,25 +472,50 @@ describe("validações", () => {
 
   it("débito numa adquirente sem tarifa de débito", () => {
     expect(
-      valida([{ forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "cielo", parcelas: 1 }]),
+      valida([
+        {
+          forma: "CARTAO_DE_DEBITO",
+          valor: TOTAL,
+          adquirenteId: "cielo",
+          bandeira: "VISA",
+          parcelas: 1,
+        },
+      ]),
     ).toBe("A maquininha Cielo não aceita débito.");
   });
 
   it("crédito sem tarifa configurada para as parcelas escolhidas", () => {
     for (const parcelas of [4, 12, 0, undefined]) {
       expect(
-        valida([{ forma: "CARTAO_DE_CREDITO", valor: TOTAL, adquirenteId: "stone", parcelas }]),
+        valida([
+          {
+            forma: "CARTAO_DE_CREDITO",
+            valor: TOTAL,
+            adquirenteId: "stone",
+            bandeira: "VISA",
+            parcelas,
+          },
+        ]),
         String(parcelas),
       ).toBe("Escolha o parcelamento do pagamento em Cartão de crédito.");
     }
     expect(
-      valida([{ forma: "CARTAO_DE_CREDITO", valor: TOTAL, adquirenteId: "cielo", parcelas: 2 }]),
+      valida([
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: TOTAL,
+          adquirenteId: "cielo",
+          bandeira: "VISA",
+          parcelas: 2,
+        },
+      ]),
     ).toBe("Escolha o parcelamento do pagamento em Cartão de crédito.");
   });
 
-  it("PIX ou dinheiro com adquirente", () => {
+  it("dinheiro com adquirente; PIX com adquirente que não recebe PIX (Item 4)", () => {
+    // Item 4 — o PIX pode identificar a adquirente, mas só uma das que o Backend marca com PIX disponível.
     expect(valida([{ forma: "PIX", valor: TOTAL, adquirenteId: "stone" }])).toBe(
-      "PIX não usa maquininha. Remova a maquininha da linha.",
+      "A adquirente escolhida no PIX não está mais disponível. Escolha outra ou “Sem adquirente”.",
     );
     expect(valida([{ forma: "DINHEIRO", valor: TOTAL, adquirenteId: "stone" }])).toBe(
       "Dinheiro não usa maquininha. Remova a maquininha da linha.",
@@ -470,8 +566,15 @@ describe("payload de POST /pdv/vendas (sem campos do contrato antigo)", () => {
     });
   });
 
-  it("só os campos do DTO: forma, valor, parcelas e adquirenteId (nada local)", () => {
-    const permitidos = new Set(["forma", "valor", "parcelas", "adquirenteId"]);
+  it("só os campos do DTO: forma, valor, parcelas, adquirenteId, bandeira e valorCobradoConfirmado (nada local)", () => {
+    const permitidos = new Set([
+      "forma",
+      "valor",
+      "parcelas",
+      "adquirenteId",
+      "bandeira",
+      "valorCobradoConfirmado",
+    ]);
     for (const p of montarPagamentosParaEnvio(linhas, TOTAL)) {
       for (const chave of Object.keys(p)) expect(permitidos.has(chave), chave).toBe(true);
     }
@@ -480,14 +583,176 @@ describe("payload de POST /pdv/vendas (sem campos do contrato antigo)", () => {
   it("parcelas do Fiado não se confundem com as do cartão", () => {
     const envio = montarPagamentosParaEnvio(
       [
-        { forma: "CARTAO_DE_CREDITO", valor: 189.9, adquirenteId: "stone", parcelas: 2 },
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: 189.9,
+          adquirenteId: "stone",
+          bandeira: "VISA",
+          parcelas: 2,
+        },
         { forma: "FIADO", valor: 200, parcelas: 10 },
       ],
       TOTAL,
     );
     expect(envio).toEqual([
-      { forma: "CARTAO_DE_CREDITO", valor: 189.9, adquirenteId: "stone", parcelas: 2 },
+      {
+        forma: "CARTAO_DE_CREDITO",
+        valor: 189.9,
+        adquirenteId: "stone",
+        bandeira: "VISA",
+        parcelas: 2,
+      },
       { forma: "FIADO", valor: 200, parcelas: 10 },
     ]);
+  });
+});
+
+describe("Item 4 — bandeira, adquirente do PIX e total confirmado no payload", () => {
+  const PIX_A: PdvAdquirente = {
+    id: "pa",
+    nome: "PIX A",
+    modalidades: { pix: { disponivel: true } },
+  };
+  const PIX_B: PdvAdquirente = {
+    id: "pb",
+    nome: "PIX B",
+    modalidades: { pix: { disponivel: true } },
+  };
+
+  it("cartão sem bandeira não segue; bandeira fora da combinação também não", () => {
+    expect(
+      valida([{ forma: "CARTAO_DE_CREDITO", valor: TOTAL, adquirenteId: "stone", parcelas: 3 }]),
+    ).toBe("Escolha a bandeira do cartão em Cartão de crédito.");
+    expect(valida([{ forma: "CARTAO_DE_DEBITO", valor: TOTAL, adquirenteId: "stone" }])).toBe(
+      "Escolha a bandeira do cartão em Cartão de débito.",
+    );
+    expect(
+      valida([
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: TOTAL,
+          adquirenteId: "stone",
+          parcelas: 6,
+          bandeira: "ELO",
+        },
+      ]),
+    ).toBe(
+      "A bandeira Elo não é aceita em Cartão de crédito nesta maquininha em 6x. Escolha outra.",
+    );
+    expect(
+      valida([
+        {
+          forma: "CARTAO_DE_CREDITO",
+          valor: TOTAL,
+          adquirenteId: "stone",
+          parcelas: 6,
+          bandeira: "MASTERCARD",
+        },
+      ]),
+    ).toBeNull();
+  });
+
+  it("dinheiro e fiado não têm bandeira", () => {
+    expect(valida([{ forma: "DINHEIRO", valor: TOTAL, bandeira: "VISA" }])).toBe(
+      "Dinheiro não tem bandeira. Remova a bandeira da linha.",
+    );
+    expect(valida([{ forma: "PIX", valor: TOTAL, bandeira: "VISA" }])).toBe(
+      "PIX não tem bandeira. Remova a bandeira da linha.",
+    );
+  });
+
+  it("PIX: a adquirente é OPCIONAL — com uma, várias ou nenhuma, o PIX sem adquirente (isento) segue", () => {
+    const linha: LinhaPagamento = { forma: "PIX", valor: TOTAL };
+    expect(validarPagamentos([linha], TOTAL, [PIX_A], false)).toBeNull();
+    expect(validarPagamentos([{ ...linha, adquirenteId: "pa" }], TOTAL, [PIX_A], false)).toBeNull();
+    expect(validarPagamentos([linha], TOTAL, [PIX_A, PIX_B], false)).toBeNull();
+    expect(
+      validarPagamentos([{ ...linha, adquirenteId: "pb" }], TOTAL, [PIX_A, PIX_B], false),
+    ).toBeNull();
+    // Ausência de configuração ou de adquirente nunca bloqueia o PIX.
+    expect(validarPagamentos([linha], TOTAL, [], false)).toBeNull();
+    expect(validarPagamentos([linha], TOTAL, ADQ, false)).toBeNull();
+    // Só uma adquirente escolhida que deixou de existir impede seguir.
+    expect(validarPagamentos([{ ...linha, adquirenteId: "sumiu" }], TOTAL, [PIX_A], false)).toBe(
+      "A adquirente escolhida no PIX não está mais disponível. Escolha outra ou “Sem adquirente”.",
+    );
+  });
+
+  it("PIX sem adquirente: o payload vai sem adquirenteId (nunca uma adquirente fictícia) e o flag da tela não vai", () => {
+    expect(
+      montarPagamentosParaEnvio(
+        [{ id: "x", forma: "PIX", valor: TOTAL, pixSemAdquirente: true } as LinhaPagamento],
+        TOTAL,
+      ),
+    ).toEqual([{ forma: "PIX", valor: TOTAL }]);
+  });
+  it("payload: PIX com a adquirente escolhida; cartões com bandeira; o valor é sempre o da compra", () => {
+    expect(
+      montarPagamentosParaEnvio(
+        [
+          { forma: "PIX", valor: 89.9, adquirenteId: "pa" },
+          { forma: "CARTAO_DE_DEBITO", valor: 300, adquirenteId: "stone", bandeira: "ELO" },
+        ],
+        TOTAL,
+      ),
+    ).toEqual([
+      { forma: "PIX", valor: 89.9, adquirenteId: "pa" },
+      {
+        forma: "CARTAO_DE_DEBITO",
+        valor: 300,
+        adquirenteId: "stone",
+        parcelas: 1,
+        bandeira: "ELO",
+      },
+    ]);
+  });
+
+  it("valorCobradoConfirmado só no crédito e só para a linha confirmada (por id)", () => {
+    const envio = montarPagamentosParaEnvio(
+      [
+        {
+          id: "l1",
+          forma: "CARTAO_DE_CREDITO",
+          valor: 300,
+          adquirenteId: "stone",
+          parcelas: 6,
+          bandeira: "VISA",
+        },
+        {
+          id: "l2",
+          forma: "CARTAO_DE_DEBITO",
+          valor: 89.9,
+          adquirenteId: "stone",
+          bandeira: "VISA",
+        },
+      ],
+      TOTAL,
+      { l1: 319.15, l2: 999 },
+    );
+    expect(envio[0]).toEqual({
+      forma: "CARTAO_DE_CREDITO",
+      valor: 300,
+      adquirenteId: "stone",
+      parcelas: 6,
+      bandeira: "VISA",
+      valorCobradoConfirmado: 319.15,
+    });
+    expect(envio[1]).not.toHaveProperty("valorCobradoConfirmado");
+    // Sem confirmação, o campo não vai (o Backend recusa com 409 se houver acréscimo).
+    expect(
+      montarPagamentosParaEnvio(
+        [
+          {
+            id: "l1",
+            forma: "CARTAO_DE_CREDITO",
+            valor: TOTAL,
+            adquirenteId: "stone",
+            parcelas: 6,
+            bandeira: "VISA",
+          },
+        ],
+        TOTAL,
+      )[0],
+    ).not.toHaveProperty("valorCobradoConfirmado");
   });
 });

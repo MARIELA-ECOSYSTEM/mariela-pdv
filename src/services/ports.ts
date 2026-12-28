@@ -15,6 +15,7 @@ import type { PdvLoginPayload, PdvVendedor } from "@/types/auth";
 import type { PdvCaixa } from "@/types/caixa";
 import type { PdvCliente, PdvClienteCadastro } from "@/types/cliente";
 import type { PdvFormaPagamento } from "@/types/pagamento";
+import type { PdvPreviaPagamento, PdvPreviaPedido } from "@/types/previa";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
 
@@ -57,8 +58,13 @@ export interface PdvPagamentosPort {
    * `{ codigo, rotulo, exigeAdquirente, parcelasMax, troco, gaveta }`.
    */
   listarFormas(): Promise<PdvFormaPagamento[]>;
-  /** GET /api/v1/pdv/pagamentos/adquirentes — ativas, com modalidades e parcelamentos autorizados. */
+  /** GET /api/v1/pdv/pagamentos/adquirentes — ativas, com modalidades, parcelamentos e bandeiras autorizados. */
   listarAdquirentes(): Promise<PdvAdquirente[]>;
+  /**
+   * Item 4 — POST /api/v1/pdv/pagamentos/previa: valor original, acréscimo e total cobrado da cliente para a
+   * combinação pedida (nunca o percentual). Resposta validada contra o pedido (`lerPrevia`). Nada é gravado.
+   */
+  previa(pedido: PdvPreviaPedido): Promise<PdvPreviaPagamento>;
 }
 
 export interface PdvVendasPort {

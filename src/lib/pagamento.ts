@@ -7,11 +7,20 @@
  * Nada aqui deduz a forma por texto, regex ou nome: só o código vale.
  *
  * Tarifa e parcelamento do cartão NÃO são configurados no PDV: vêm da
- * adquirente (GET /pdv/pagamentos/adquirentes).
+ * adquirente (GET /pdv/pagamentos/adquirentes). Item 4 — bandeiras por parcela
+ * também vêm dela; o acréscimo do crédito acima de 3x vem da prévia oficial
+ * (`lib/previa-pagamento.ts`), nunca de cálculo local.
  */
-import { encontrarAdquirente, parcelasPermitidas, suportaModalidade } from "@/lib/adquirente";
+import {
+  ROTULO_BANDEIRA,
+  adquirentesParaPix,
+  bandeirasDisponiveis,
+  encontrarAdquirente,
+  parcelasPermitidas,
+  suportaModalidade,
+} from "@/lib/adquirente";
 import { formatMoeda } from "@/lib/format";
-import type { PdvAdquirente, PdvModalidadeCartao } from "@/types/adquirente";
+import type { PdvAdquirente, PdvBandeira, PdvModalidadeCartao } from "@/types/adquirente";
 import {
   CODIGOS_FORMA_PAGAMENTO,
   type CodigoFormaPagamento,
@@ -149,6 +158,8 @@ export interface LinhaPagamento {
   valor: number;
   parcelas?: number | undefined;
   adquirenteId?: string | undefined;
+  /** Item 4 — só nos cartões. */
+  bandeira?: PdvBandeira | undefined;
 }
 
 function centavos(valor: number): number {
@@ -220,6 +231,20 @@ export function mensagemExcedente(excedente: number): string {
   return `Os pagamentos passam do total em ${formatMoeda(excedente)}. Só dinheiro tem troco — ajuste os valores.`;
 }
 
+/**
+ * Item 4 — PIX: a adquirente é OPCIONAL. Sem ela, o PIX é isento (ex.: PIX direto na conta da loja) e nunca é
+ * bloqueado; com ela, o Backend aplica a configuração PIX dessa adquirente. Só uma adquirente escolhida que não está
+ * mais disponível impede seguir (a vendedora troca ou volta para "Sem adquirente").
+ */
+function problemaDoPix(p: LinhaPagamento, adquirentes: PdvAdquirente[]): string | null {
+  if ((p.parcelas ?? 1) !== 1) return "PIX é sempre em 1 parcela.";
+  if (p.bandeira) return "PIX não tem bandeira. Remova a bandeira da linha.";
+  if (p.adquirenteId && !adquirentesParaPix(adquirentes).some((a) => a.id === p.adquirenteId)) {
+    return "A adquirente escolhida no PIX não está mais disponível. Escolha outra ou “Sem adquirente”.";
+  }
+  return null;
+}
+
 function problemaDaLinha(
   p: LinhaPagamento,
   valorAplicado: number,
@@ -233,7 +258,10 @@ function problemaDaLinha(
     return `Informe um valor maior que zero em ${regra.rotulo}.`;
   }
 
+  if (p.forma === "PIX") return problemaDoPix(p, adquirentes);
+
   if (!regra.exigeAdquirente) {
+    if (p.bandeira) return `${regra.rotulo} não tem bandeira. Remova a bandeira da linha.`;
     if (p.adquirenteId) return `${regra.rotulo} não usa maquininha. Remova a maquininha da linha.`;
     if (p.forma === "FIADO") {
       const n = p.parcelas ?? 1;
@@ -259,10 +287,16 @@ function problemaDaLinha(
   }
   if (cartao === "debito") {
     if ((p.parcelas ?? 1) !== 1) return "Cartão de débito é sempre em 1 parcela.";
-    return null;
-  }
-  if (!parcelasPermitidas(adquirente).includes(p.parcelas ?? 0)) {
+  } else if (!parcelasPermitidas(adquirente).includes(p.parcelas ?? 0)) {
     return `Escolha o parcelamento do pagamento em ${regra.rotulo}.`;
+  }
+  // Item 4 — a bandeira é obrigatória e precisa estar entre as aceitas na combinação.
+  const parcelas = cartao === "debito" ? 1 : p.parcelas;
+  if (!p.bandeira) return `Escolha a bandeira do cartão em ${regra.rotulo}.`;
+  if (!bandeirasDisponiveis(adquirente, cartao, parcelas).includes(p.bandeira)) {
+    return `A bandeira ${ROTULO_BANDEIRA[p.bandeira] ?? p.bandeira} não é aceita em ${regra.rotulo} nesta maquininha${
+      cartao === "credito" ? ` em ${parcelas}x` : ""
+    }. Escolha outra.`;
   }
   return null;
 }
@@ -304,41 +338,58 @@ export function validarPagamentos(
 
 /**
  * Linha de `pagamentos` de POST /pdv/vendas — exatamente `PagamentoVendaPdvDto`
- * (Fase 5.1): `forma` (código), `valor`, `parcelas`, `adquirenteId`. Não existe
- * `modalidade` (o Backend a deriva da forma) nem `totalParcelas` (as parcelas do
- * saldo vão na própria linha FIADO).
+ * (Fase 5.1 + Item 4): `forma` (código), `valor`, `parcelas`, `adquirenteId`,
+ * `bandeira` e `valorCobradoConfirmado`. Não existe `modalidade` (o Backend a
+ * deriva da forma) nem `totalParcelas` (as parcelas do saldo vão na própria
+ * linha FIADO).
  */
 export interface PdvPagamentoParaEnvio {
   forma: CodigoFormaPagamento;
   valor: number;
   parcelas?: number | undefined;
   adquirenteId?: string | undefined;
+  bandeira?: PdvBandeira | undefined;
+  valorCobradoConfirmado?: number | undefined;
 }
 
 /**
  * Traduz as linhas da tela para o payload. As linhas somam EXATAMENTE o total:
  *  - DINHEIRO vai pelo valor APLICADO (recebido − troco); o troco nunca vai, e
  *    uma linha de dinheiro inteira absorvida pelo troco não é enviada;
- *  - PIX: só forma e valor;
- *  - CARTAO_DE_DEBITO: adquirente e 1 parcela;
- *  - CARTAO_DE_CREDITO: adquirente e as parcelas escolhidas;
+ *  - PIX: forma, valor e (Item 4) a adquirente que recebeu, quando escolhida;
+ *  - CARTAO_DE_DEBITO: adquirente, bandeira e 1 parcela;
+ *  - CARTAO_DE_CREDITO: adquirente, bandeira, as parcelas escolhidas e (Item 4,
+ *    acima de 3x) o total com acréscimo da prévia que a vendedora confirmou
+ *    (`cobrancasConfirmadas`, por id de linha) — o Backend recalcula e confere;
  *  - FIADO: o saldo que a cliente fica devendo, com as parcelas (1 a 12) — é a
  *    própria linha, não um pagamento recebido.
- * Campos são montados um a um: nada além do DTO vai no corpo.
+ * `valor` é sempre o valor da COMPRA (sem o acréscimo). Campos são montados um a
+ * um: nada além do DTO vai no corpo.
  */
-export function montarPagamentosParaEnvio(
-  pagamentos: LinhaPagamento[],
+export function montarPagamentosParaEnvio<T extends LinhaPagamento & { id?: string }>(
+  pagamentos: T[],
   total: number,
+  cobrancasConfirmadas: Readonly<Record<string, number>> = {},
 ): PdvPagamentoParaEnvio[] {
   return aplicarTroco(pagamentos, total)
     .filter((p) => p.valorAplicado > 0)
     .map((p): PdvPagamentoParaEnvio => {
       const base = { forma: p.forma, valor: p.valorAplicado };
       switch (p.forma) {
+        case "PIX":
+          return p.adquirenteId ? { ...base, adquirenteId: p.adquirenteId } : base;
         case "CARTAO_DE_DEBITO":
-          return { ...base, adquirenteId: p.adquirenteId, parcelas: 1 };
-        case "CARTAO_DE_CREDITO":
-          return { ...base, adquirenteId: p.adquirenteId, parcelas: p.parcelas };
+          return { ...base, adquirenteId: p.adquirenteId, parcelas: 1, bandeira: p.bandeira };
+        case "CARTAO_DE_CREDITO": {
+          const confirmado = p.id === undefined ? undefined : cobrancasConfirmadas[p.id];
+          return {
+            ...base,
+            adquirenteId: p.adquirenteId,
+            parcelas: p.parcelas,
+            bandeira: p.bandeira,
+            ...(confirmado !== undefined ? { valorCobradoConfirmado: confirmado } : {}),
+          };
+        }
         case "FIADO":
           return { ...base, parcelas: p.parcelas ?? 1 };
         default:

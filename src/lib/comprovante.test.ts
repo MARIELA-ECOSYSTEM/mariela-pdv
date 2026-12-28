@@ -75,7 +75,9 @@ describe("modelo do comprovante", () => {
       quantidade: 1,
       subtotal: 100,
     });
-    expect(m.pagamentos).toEqual([{ forma: "PIX", valor: 100, parcelas: 1, rotulo: "PIX" }]);
+    expect(m.pagamentos).toEqual([
+      { forma: "PIX", valor: 100, parcelas: 1, rotulo: "PIX", acrescimo: 0, valorCobrado: null },
+    ]);
     expect(m.aReceber).toBeNull();
     expect(m.situacao).toBe("quitada");
   });

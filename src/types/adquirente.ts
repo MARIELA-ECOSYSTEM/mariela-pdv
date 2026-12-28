@@ -6,24 +6,32 @@
  *
  *   Adquirente { id, nome, modalidades }
  *   └── modalidades
- *       ├── debito  → { tarifaPercentual } | null  (null = não aceita débito)
- *       └── credito → { opcoes: [{ parcelas, tarifaPercentual }] } | null
+ *       ├── debito  → { bandeiras } | null                      (null = não aceita débito)
+ *       ├── credito → { opcoes: [{ parcelas, bandeiras }] } | null
+ *       └── pix     → { disponivel: true }                      (toda adquirente ativa recebe PIX)
  *
- * `id` é o `adquirenteId` exigido por POST /pdv/vendas em débito/crédito.
- * O frontend NUNCA calcula a tarifa oficial: o backend aplica e devolve
- * `tarifaAplicada` na venda.
+ * Item 4 — o PDV recebe só as COMBINAÇÕES disponíveis (bandeiras por parcela), nunca os percentuais: a tarifa é
+ * configuração interna da loja. O valor que a cliente paga (com o acréscimo do crédito acima de 3x) vem da prévia
+ * oficial do Backend (`PdvPreviaPagamento`). O frontend NUNCA calcula tarifa nem acréscimo.
+ *
+ * `id` é o `adquirenteId` exigido por POST /pdv/vendas nos cartões (e opcional no PIX).
  */
+
+/** Item 4 — bandeiras aceitas (lista fixa do Backend, `BANDEIRAS`), com códigos estáveis. */
+export const BANDEIRAS = ["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICAN_EXPRESS"] as const;
+export type PdvBandeira = (typeof BANDEIRAS)[number];
 
 export interface PdvAdquirenteParcelaConfig {
   /** Quantidade de parcelas autorizada (1x = crédito à vista). */
   parcelas: number;
-  /** Tarifa informada pela configuração. Ausente = não exibir tarifa. */
-  tarifaPercentual?: number | null | undefined;
+  /** Bandeiras aceitas nesta quantidade de parcelas. */
+  bandeiras?: PdvBandeira[] | undefined;
 }
 
 export interface PdvAdquirenteModalidades {
-  debito?: { tarifaPercentual?: number | null | undefined } | null | undefined;
+  debito?: { bandeiras?: PdvBandeira[] | undefined } | null | undefined;
   credito?: { opcoes: PdvAdquirenteParcelaConfig[] } | null | undefined;
+  pix?: { disponivel: boolean } | null | undefined;
 }
 
 export interface PdvAdquirente {

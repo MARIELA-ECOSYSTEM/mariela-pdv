@@ -4,9 +4,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { formatMoeda } from "@/lib/format";
 import { aplicarTroco, rotuloDaForma } from "@/lib/pagamento";
-import { encontrarAdquirente, textoDasParcelas } from "@/lib/adquirente";
+import { ROTULO_BANDEIRA, encontrarAdquirente, textoDasParcelas } from "@/lib/adquirente";
+import { acrescimoTotal } from "@/lib/previa-pagamento";
+import { LIMITE_OBSERVACAO_VENDA, problemaDaObservacao } from "@/lib/observacao-venda";
+import { Textarea } from "@/components/ui/textarea";
 import { totaisDoItem, type PdvPagamentoTotais, type PdvVendaTotais } from "@/lib/venda-totais";
 import type { PdvAdquirente } from "@/types/adquirente";
+import type { PdvEstadoPrevia } from "@/types/previa";
 import type { PdvItemCarrinho } from "@/types/carrinho";
 import type { PdvCliente } from "@/types/cliente";
 import type { PdvPagamentoLinha } from "@/types/venda";
@@ -47,6 +51,9 @@ export function ConferenciaDialog({
   pagamentos,
   pagamentoTotais,
   adquirentes = [],
+  previas = {},
+  observacao = "",
+  onAlterarObservacao,
   enviando,
   pendencia,
   onVoltar,
@@ -60,6 +67,11 @@ export function ConferenciaDialog({
   pagamentos: PdvPagamentoLinha[];
   pagamentoTotais: PdvPagamentoTotais;
   adquirentes?: PdvAdquirente[];
+  /** Item 4 — prévia oficial por id de linha (cartões): acréscimo e total cobrado da cliente. */
+  previas?: Readonly<Record<string, PdvEstadoPrevia | undefined>>;
+  /** Item 4 — observação da venda (opcional), editável até a confirmação. */
+  observacao?: string;
+  onAlterarObservacao?: (texto: string) => void;
   enviando: boolean;
   /** Tentativa anterior desta venda ainda não resolvida (ver controle-venda.ts). */
   pendencia?: "desconhecida" | "conflito" | undefined;
@@ -72,6 +84,8 @@ export function ConferenciaDialog({
   const temTroco = pagamentoTotais.troco > 0.001;
   // Valor efetivamente aplicado à venda por linha (dinheiro descontado do troco).
   const aplicados = aplicarTroco(pagamentos, totais.total);
+  // Item 4 — acréscimo do crédito acima de 3x (da prévia oficial): a cliente paga a compra + o acréscimo no cartão.
+  const acrescimo = acrescimoTotal(previas);
   const conflito = pendencia === "conflito";
   // Registrar como nova venda exige um segundo toque explícito.
   const [confirmandoNova, setConfirmandoNova] = useState(false);
@@ -218,6 +232,16 @@ export function ConferenciaDialog({
                 {formatMoeda(totais.total)}
               </span>
             </div>
+            {acrescimo > 0 && (
+              <div className="space-y-1 border-t border-border pt-2" data-conferencia="acrescimo">
+                <Linha rotulo="Acréscimo do parcelamento no cartão" valor={acrescimo} />
+                <Linha
+                  rotulo="Total cobrado da cliente"
+                  valor={Math.round((totais.total + acrescimo) * 100) / 100}
+                  destaque
+                />
+              </div>
+            )}
           </section>
 
           {/* Pagamentos */}
@@ -238,7 +262,15 @@ export function ConferenciaDialog({
                   const fiado = p.forma === "FIADO";
                   const parcelado =
                     (p.forma === "CARTAO_DE_CREDITO" || fiado) && !!p.parcelas && p.parcelas > 1;
-                  const parcelasTexto = parcelado ? textoDasParcelas(p.valor, p.parcelas) : null;
+                  const estadoPrevia = previas[p.id];
+                  const previa = estadoPrevia?.estado === "ok" ? estadoPrevia.previa : null;
+                  // Com acréscimo, as parcelas do cartão são do total cobrado (da prévia), não da compra.
+                  const cobradoNoCartao =
+                    previa && previa.acrescimo > 0 ? previa.valorCobrado : null;
+                  const parcelasTexto = parcelado
+                    ? textoDasParcelas(cobradoNoCartao ?? p.valor, p.parcelas)
+                    : null;
+                  const bandeira = p.bandeira ? ROTULO_BANDEIRA[p.bandeira] : null;
                   return (
                     <li key={p.id} className="flex items-center justify-between gap-3 p-3">
                       <div className="min-w-0">
@@ -250,10 +282,19 @@ export function ConferenciaDialog({
                             ? [cliente ? `de ${cliente.nome}` : null, parcelasTexto]
                                 .filter(Boolean)
                                 .join(" · ")
-                            : `${adquirente ? `${adquirente.nome} · ` : ""}${parcelasTexto ?? "À vista"}${
-                                comTroco ? ` · Recebido ${formatMoeda(p.valor)}` : ""
-                              }`}
+                            : `${adquirente ? `${adquirente.nome} · ` : ""}${bandeira ? `${bandeira} · ` : ""}${
+                                parcelasTexto ?? "À vista"
+                              }${comTroco ? ` · Recebido ${formatMoeda(p.valor)}` : ""}`}
                         </p>
+                        {previa && cobradoNoCartao !== null && (
+                          <p className="text-xs text-muted-foreground" data-conferencia="cobrado">
+                            Compra {formatMoeda(previa.valorOriginal)} + acréscimo{" "}
+                            {formatMoeda(previa.acrescimo)} ={" "}
+                            <span className="font-medium text-foreground">
+                              {formatMoeda(cobradoNoCartao)} no cartão
+                            </span>
+                          </p>
+                        )}
                       </div>
                       <span className="text-sm font-semibold">{formatMoeda(aplicado)}</span>
                     </li>
@@ -274,6 +315,30 @@ export function ConferenciaDialog({
             )}
           </section>
 
+          {/* Item 4 — observação da venda: opcional, texto livre; não entra em nenhum cálculo. */}
+          {onAlterarObservacao && (
+            <section className="space-y-1.5">
+              <label
+                htmlFor="observacao-venda"
+                className="text-sm font-medium uppercase tracking-[0.14em] text-muted-foreground"
+              >
+                Observação da venda (opcional)
+              </label>
+              <Textarea
+                id="observacao-venda"
+                rows={2}
+                maxLength={LIMITE_OBSERVACAO_VENDA}
+                value={observacao}
+                disabled={enviando}
+                placeholder="Ex.: PIX recebido em conta CNPJ Nubank."
+                onChange={(e) => onAlterarObservacao(e.target.value)}
+              />
+              <p className="text-right text-[0.7rem] text-muted-foreground">
+                {observacao.trim().length}/{LIMITE_OBSERVACAO_VENDA}
+              </p>
+            </section>
+          )}
+
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
               variant="secondary"
@@ -285,7 +350,7 @@ export function ConferenciaDialog({
             </Button>
             <Button
               className="h-12 flex-1 text-base"
-              disabled={enviando || conflito}
+              disabled={enviando || conflito || !!problemaDaObservacao(observacao)}
               onClick={onConfirmar}
             >
               {enviando ? (

@@ -7,7 +7,60 @@
  */
 import { arredondarCentavos } from "@/lib/desconto";
 import { formatMoeda } from "@/lib/format";
-import type { PdvAdquirente, PdvModalidadeCartao } from "@/types/adquirente";
+import {
+  BANDEIRAS,
+  type PdvAdquirente,
+  type PdvBandeira,
+  type PdvModalidadeCartao,
+} from "@/types/adquirente";
+
+/** Item 4 — rótulos das bandeiras (mesmos do Backoffice). */
+export const ROTULO_BANDEIRA: Readonly<Record<PdvBandeira, string>> = {
+  VISA: "Visa",
+  MASTERCARD: "Mastercard",
+  ELO: "Elo",
+  HIPERCARD: "Hipercard",
+  AMERICAN_EXPRESS: "American Express",
+};
+
+export function ehBandeira(valor: unknown): valor is PdvBandeira {
+  return typeof valor === "string" && (BANDEIRAS as readonly string[]).includes(valor);
+}
+
+/**
+ * Item 4 — bandeiras aceitas numa combinação (adquirente × cartão × parcelas), na ordem oficial, como o Backend as
+ * informa. Vazio = combinação sem bandeira disponível (o Backend recusaria).
+ */
+export function bandeirasDisponiveis(
+  adquirente: PdvAdquirente | undefined,
+  cartao: PdvModalidadeCartao,
+  parcelas: number | undefined,
+): PdvBandeira[] {
+  if (!adquirente) return [];
+  const informadas =
+    cartao === "debito"
+      ? adquirente.modalidades.debito?.bandeiras
+      : adquirente.modalidades.credito?.opcoes?.find((o) => o.parcelas === parcelas)?.bandeiras;
+  const lista = (informadas ?? []).filter(ehBandeira);
+  return BANDEIRAS.filter((b) => lista.includes(b));
+}
+
+/** Mantém a bandeira escolhida se ainda aceita na combinação; senão a escolha volta a ficar em aberto. */
+export function ajustarBandeira(
+  adquirente: PdvAdquirente | undefined,
+  cartao: PdvModalidadeCartao,
+  parcelas: number | undefined,
+  bandeira: PdvBandeira | undefined,
+): PdvBandeira | undefined {
+  return bandeira && bandeirasDisponiveis(adquirente, cartao, parcelas).includes(bandeira)
+    ? bandeira
+    : undefined;
+}
+
+/** Item 4 — adquirentes que recebem PIX (o Backend marca todas as ativas com `pix.disponivel`). */
+export function adquirentesParaPix(adquirentes: PdvAdquirente[]): PdvAdquirente[] {
+  return adquirentes.filter((a) => a.modalidades.pix?.disponivel === true);
+}
 
 export function encontrarAdquirente(
   adquirentes: PdvAdquirente[],

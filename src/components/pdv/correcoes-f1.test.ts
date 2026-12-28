@@ -68,14 +68,14 @@ const ADQ: PdvAdquirente[] = [
     id: "a",
     nome: "Maquininha A",
     modalidades: {
-      debito: { tarifaPercentual: 1 },
-      credito: { opcoes: [{ parcelas: 1, tarifaPercentual: 2 }] },
+      debito: { bandeiras: ["VISA", "ELO"] },
+      credito: { opcoes: [{ parcelas: 1, bandeiras: ["VISA", "ELO"] }] },
     },
   },
   {
     id: "b",
     nome: "Maquininha B",
-    modalidades: { debito: null, credito: { opcoes: [{ parcelas: 1, tarifaPercentual: 2 }] } },
+    modalidades: { debito: null, credito: { opcoes: [{ parcelas: 1, bandeiras: ["VISA"] }] } },
   },
 ];
 
@@ -208,7 +208,7 @@ describe("Fase 5.2 — tela de pagamento com a lista fechada", () => {
     expect(onAdicionar).toHaveBeenCalledWith("CARTAO_DE_CREDITO");
   });
 
-  it("PIX e dinheiro não mostram maquininha nem parcelas; cartões mostram maquininha", () => {
+  it("PIX (sem adquirente com PIX) e dinheiro não mostram maquininha nem parcelas; cartões mostram maquininha e bandeira", () => {
     renderPagamento([
       { id: "1", forma: "PIX", valor: 100 },
       { id: "2", forma: "DINHEIRO", valor: 89.9 },
@@ -218,13 +218,14 @@ describe("Fase 5.2 — tela de pagamento com a lista fechada", () => {
     const linha = (forma: string) => document.querySelector(`[data-linha="${forma}"]`)!;
     expect(linha("PIX").querySelector("select")).toBeNull();
     expect(linha("DINHEIRO").querySelector("select")).toBeNull();
-    // Débito: só a maquininha (sem parcelamento); crédito: maquininha + parcelamento.
-    expect(linha("CARTAO_DE_DEBITO").querySelectorAll("select")).toHaveLength(1);
-    expect(linha("CARTAO_DE_CREDITO").querySelectorAll("select")).toHaveLength(2);
+    // Débito: maquininha + bandeira (sem parcelamento); crédito: maquininha + parcelamento + bandeira (Item 4).
+    expect(linha("CARTAO_DE_DEBITO").querySelectorAll("select")).toHaveLength(2);
+    expect(linha("CARTAO_DE_CREDITO").querySelectorAll("select")).toHaveLength(3);
+    expect(linha("CARTAO_DE_DEBITO").querySelector("#bandeira-3")).not.toBeNull();
     // Débito oferece só maquininhas com débito (B não aceita débito).
-    const opcoesDebito = [...linha("CARTAO_DE_DEBITO").querySelectorAll("option")].map(
-      (o) => o.textContent,
-    );
+    const opcoesDebito = [
+      ...linha("CARTAO_DE_DEBITO").querySelectorAll("#adquirente-3 option"),
+    ].map((o) => o.textContent);
     expect(opcoesDebito).toEqual(["Selecione", "Maquininha A"]);
   });
 

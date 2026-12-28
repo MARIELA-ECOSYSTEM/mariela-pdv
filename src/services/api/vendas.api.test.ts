@@ -27,6 +27,22 @@ const PAYLOAD: PdvVendaPayload = {
 };
 
 describe("vendasApi.criar", () => {
+  it("Item 4 — a observação da venda vai no corpo como `observacao` (e só quando informada)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ id: "venda1", status: "concluida" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await vendasApi.criar(
+      { ...PAYLOAD, observacao: "PIX recebido em conta CNPJ Nubank." },
+      "chave-obs",
+    );
+    await vendasApi.criar(PAYLOAD, "chave-sem-obs");
+    const corpo = (i: number) =>
+      JSON.parse(
+        ((fetchMock.mock.calls[i] as unknown as [string, RequestInit])[1].body as string) ?? "{}",
+      ) as Record<string, unknown>;
+    expect(corpo(0)["observacao"]).toBe("PIX recebido em conta CNPJ Nubank.");
+    expect("observacao" in corpo(1)).toBe(false);
+  });
+
   it("envia apenas a intenção permitida pelo DTO (ids reais, descontoVenda, idempotencyKey)", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ id: "venda1", status: "concluida" }));
     vi.stubGlobal("fetch", fetchMock);

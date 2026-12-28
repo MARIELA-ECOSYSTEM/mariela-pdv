@@ -54,6 +54,7 @@ function mockSobDemanda(): PdvDataSource {
     pagamentos: {
       listarFormas: async () => (await carregarMock()).pagamentos.listarFormas(),
       listarAdquirentes: async () => (await carregarMock()).pagamentos.listarAdquirentes(),
+      previa: async (pedido) => (await carregarMock()).pagamentos.previa(pedido),
     },
     vendas: {
       criar: async (payload, chave) => (await carregarMock()).vendas.criar(payload, chave),

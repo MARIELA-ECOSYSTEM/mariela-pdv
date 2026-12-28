@@ -14,13 +14,14 @@ const FORMAS = Object.values(REGRAS_FORMA);
 const ADQ: PdvAdquirente = {
   id: "adq-real-1",
   nome: "Stone",
-  modalidades: { debito: { tarifaPercentual: 1.2 }, credito: null },
+  modalidades: { debito: { bandeiras: ["VISA"] }, credito: null, pix: { disponivel: true } },
 };
 
 function porta(over: Partial<PdvPagamentosPort> = {}): PdvPagamentosPort {
   return {
     listarFormas: vi.fn(async () => FORMAS),
     listarAdquirentes: vi.fn(async () => [ADQ]),
+    previa: vi.fn(async () => Promise.reject(new Error("não usada"))),
     ...over,
   };
 }

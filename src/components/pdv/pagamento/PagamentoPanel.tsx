@@ -12,15 +12,21 @@ import {
 import { situacaoPagamento, type TipoSituacaoPagamento } from "@/lib/situacao-pagamento";
 import { cn } from "@/lib/utils";
 import {
+  ROTULO_BANDEIRA,
+  adquirentesParaPix,
+  bandeirasDisponiveis,
+  ehBandeira,
   encontrarAdquirente,
   parcelasPermitidas,
   suportaModalidade,
   textoDasParcelas,
 } from "@/lib/adquirente";
 import { arredondarCentavos } from "@/lib/desconto";
+import { MENSAGEM_PREVIA_CARREGANDO } from "@/lib/previa-pagamento";
 import type { ListaCarregada } from "@/features/pagamento/useOpcoesPagamento";
 import type { PdvPagamentoTotais, PdvVendaTotais } from "@/lib/venda-totais";
-import type { PdvAdquirente, PdvModalidadeCartao } from "@/types/adquirente";
+import type { PdvAdquirente, PdvBandeira, PdvModalidadeCartao } from "@/types/adquirente";
+import type { PdvEstadoPrevia } from "@/types/previa";
 import type { RequestState } from "@/types/api";
 import type { CodigoFormaPagamento, PdvFormaPagamento } from "@/types/pagamento";
 import type { PdvPagamentoLinha } from "@/types/venda";
@@ -89,26 +95,194 @@ function ResumoFiado({
 }
 
 /**
- * Linha de cartão: maquininha (só as que aceitam este cartão, vindas da API) e,
- * no crédito, o parcelamento autorizado nela.
+ * Item 4 — prévia OFICIAL do Backend para a linha de cartão: o valor da compra e, no crédito acima de 3x, o acréscimo
+ * do parcelamento e o total que a cliente paga — com a confirmação obrigatória da vendedora. Nunca mostra percentual
+ * nem valor da tarifa (configuração interna da loja).
+ */
+function PreviaCartao({
+  pagamento,
+  previa,
+  confirmado,
+  onConfirmar,
+  onRecalcular,
+}: {
+  pagamento: PdvPagamentoLinha;
+  previa: PdvEstadoPrevia | undefined;
+  confirmado: number | undefined;
+  onConfirmar: (id: string, valorCobrado: number | undefined) => void;
+  onRecalcular: () => void;
+}) {
+  if (!previa) return null;
+  if (previa.estado === "carregando") {
+    return (
+      <p
+        className="flex items-center gap-1.5 text-[0.7rem] text-muted-foreground"
+        data-previa="carregando"
+      >
+        <Loader2 className="size-3 animate-spin" />
+        {MENSAGEM_PREVIA_CARREGANDO}
+      </p>
+    );
+  }
+  if (previa.estado === "erro") {
+    return (
+      <div
+        role="alert"
+        data-previa="erro"
+        className="flex items-center justify-between gap-2 rounded-md bg-destructive/10 p-2 text-[0.7rem] text-destructive"
+      >
+        <span>{previa.mensagem}</span>
+        <Button variant="outline" size="sm" className="h-7 text-[0.7rem]" onClick={onRecalcular}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  }
+  const { valorOriginal, acrescimo, valorCobrado, parcelas } = previa.previa;
+  if (acrescimo <= 0) {
+    return (
+      <p className="text-[0.7rem] text-muted-foreground" data-previa="sem-acrescimo">
+        Sem acréscimo para a cliente: {formatMoeda(valorCobrado)} no cartão
+        {parcelas > 1 ? ` (${textoDasParcelas(valorCobrado, parcelas)})` : ""}.
+      </p>
+    );
+  }
+  const marcado = confirmado === valorCobrado;
+  return (
+    <div
+      className="space-y-1.5 rounded-md border border-primary/40 bg-primary/5 p-2"
+      data-previa="com-acrescimo"
+    >
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-[0.7rem]">
+        <dt className="text-muted-foreground">Valor da compra</dt>
+        <dd className="text-right tabular-nums">{formatMoeda(valorOriginal)}</dd>
+        <dt className="text-muted-foreground">Acréscimo do parcelamento</dt>
+        <dd className="text-right tabular-nums">+ {formatMoeda(acrescimo)}</dd>
+        <dt className="font-medium text-foreground">Total a cobrar no cartão</dt>
+        <dd className="text-right font-semibold tabular-nums text-primary">
+          {formatMoeda(valorCobrado)}
+        </dd>
+      </dl>
+      <p className="text-[0.7rem] font-medium text-foreground">
+        {textoDasParcelas(valorCobrado, parcelas)}
+      </p>
+      <label className="flex items-start gap-2 text-[0.7rem]">
+        <input
+          type="checkbox"
+          id={`confirmar-acrescimo-${pagamento.id}`}
+          className="mt-0.5"
+          checked={marcado}
+          onChange={(e) => onConfirmar(pagamento.id, e.target.checked ? valorCobrado : undefined)}
+        />
+        <span>
+          A cliente concorda em pagar {formatMoeda(valorCobrado)} no cartão (inclui o acréscimo do
+          parcelamento).
+        </span>
+      </label>
+    </div>
+  );
+}
+
+/**
+ * Item 4 — linha PIX: a adquirente é OPCIONAL. Uma só → já vem escolhida (a vendedora pode trocar por "Sem adquirente
+ * (isento)"); várias → escolha livre. Sem adquirente o PIX é isento e segue normalmente — nunca bloqueia a venda.
+ */
+function ResumoPix({
+  pagamento,
+  adquirentes,
+  estadoAdquirentes,
+  onRecarregar,
+  onAlterarAdquirente,
+}: {
+  pagamento: PdvPagamentoLinha;
+  /** Já filtradas: as que recebem PIX. */
+  adquirentes: PdvAdquirente[];
+  estadoAdquirentes: RequestState;
+  onRecarregar: () => void;
+  onAlterarAdquirente: (id: string, adquirenteId: string) => void;
+}) {
+  if (estadoAdquirentes === "loading" || estadoAdquirentes === "idle") {
+    return (
+      <p className="flex items-center gap-1.5 rounded-md bg-surface p-2 text-[0.7rem] text-muted-foreground">
+        <Loader2 className="size-3 animate-spin" />
+        Carregando adquirentes…
+      </p>
+    );
+  }
+  if (estadoAdquirentes === "error") {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-md bg-surface p-2 text-[0.7rem] text-muted-foreground">
+        <span>
+          Não foi possível carregar as adquirentes. O PIX segue sem identificar a adquirente.
+        </span>
+        <Button variant="outline" size="sm" className="h-7 text-[0.7rem]" onClick={onRecarregar}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  }
+  if (adquirentes.length === 0) return null;
+  return (
+    <div
+      className="flex items-center justify-between gap-2 rounded-md bg-surface p-2"
+      data-pagamento="pix"
+    >
+      <label
+        htmlFor={`pix-adquirente-${pagamento.id}`}
+        className="text-[0.7rem] text-muted-foreground"
+      >
+        Adquirente do PIX (opcional)
+      </label>
+      <select
+        id={`pix-adquirente-${pagamento.id}`}
+        value={pagamento.adquirenteId ?? ""}
+        onChange={(e) => onAlterarAdquirente(pagamento.id, e.target.value)}
+        className={SELECT}
+      >
+        {" "}
+        <option value="">Sem adquirente (isento)</option>
+        {adquirentes.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.nome}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/**
+ * Linha de cartão: maquininha (só as que aceitam este cartão, vindas da API),
+ * no crédito o parcelamento autorizado nela e (Item 4) a bandeira aceita na
+ * combinação, seguida da prévia oficial do valor.
  */
 function ResumoCartao({
   pagamento,
   cartao,
   adquirentes,
   estadoAdquirentes,
+  previa,
+  confirmado,
   onRecarregar,
+  onRecalcularPrevias,
   onAlterarAdquirente,
   onAlterarParcelas,
+  onAlterarBandeira,
+  onConfirmarAcrescimo,
 }: {
   pagamento: PdvPagamentoLinha;
   cartao: PdvModalidadeCartao;
   /** Já filtradas pelo cartão desta linha. */
   adquirentes: PdvAdquirente[];
   estadoAdquirentes: RequestState;
+  previa: PdvEstadoPrevia | undefined;
+  confirmado: number | undefined;
   onRecarregar: () => void;
+  onRecalcularPrevias: () => void;
   onAlterarAdquirente: (id: string, adquirenteId: string) => void;
   onAlterarParcelas: (id: string, parcelas: number) => void;
+  onAlterarBandeira: (id: string, bandeira: PdvBandeira | undefined) => void;
+  onConfirmarAcrescimo: (id: string, valorCobrado: number | undefined) => void;
 }) {
   if (estadoAdquirentes === "loading" || estadoAdquirentes === "idle") {
     return (
@@ -141,8 +315,9 @@ function ResumoCartao({
   const adquirente = encontrarAdquirente(adquirentes, pagamento.adquirenteId);
   const permitidas = parcelasPermitidas(adquirente);
   const parcelas = pagamento.parcelas ?? 1;
-  // Tarifa, valor bruto e valor líquido são informação financeira interna da
-  // loja: não aparecem para a vendedora. O backend aplica e registra a tarifa.
+  const bandeiras = bandeirasDisponiveis(adquirente, cartao, credito ? parcelas : 1);
+  // Percentual, valor da tarifa e valor líquido são informação financeira interna
+  // da loja: não aparecem para a vendedora. O backend calcula, aplica e registra.
 
   return (
     <div className="space-y-1.5 rounded-md bg-surface p-2" data-pagamento="cartao">
@@ -197,11 +372,44 @@ function ResumoCartao({
         </div>
       )}
 
-      {credito && parcelas > 1 && pagamento.valor > 0 && (
-        <p className="text-[0.7rem] font-medium text-foreground">
-          {textoDasParcelas(pagamento.valor, parcelas)}
-        </p>
-      )}
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={`bandeira-${pagamento.id}`} className="text-[0.7rem] text-muted-foreground">
+          Bandeira
+        </label>
+        {adquirente ? (
+          <select
+            id={`bandeira-${pagamento.id}`}
+            value={pagamento.bandeira ?? ""}
+            onChange={(e) =>
+              onAlterarBandeira(
+                pagamento.id,
+                ehBandeira(e.target.value) ? e.target.value : undefined,
+              )
+            }
+            className={SELECT}
+            disabled={bandeiras.length === 0}
+          >
+            <option value="">Selecione</option>
+            {bandeiras.map((b) => (
+              <option key={b} value={b}>
+                {ROTULO_BANDEIRA[b]}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-[0.7rem] text-muted-foreground">
+            Escolha a maquininha para ver as bandeiras
+          </span>
+        )}
+      </div>
+
+      <PreviaCartao
+        pagamento={pagamento}
+        previa={previa}
+        confirmado={confirmado}
+        onConfirmar={onConfirmarAcrescimo}
+        onRecalcular={onRecalcularPrevias}
+      />
     </div>
   );
 }
@@ -222,6 +430,11 @@ export function PagamentoPanel({
   onAlterarValor,
   onAlterarParcelas,
   onAlterarAdquirente,
+  onAlterarBandeira = () => {},
+  previas = {},
+  confirmacoes = {},
+  onConfirmarAcrescimo = () => {},
+  onRecalcularPrevias = () => {},
   onRemover,
   onVoltar,
   onConferir,
@@ -246,6 +459,14 @@ export function PagamentoPanel({
   onAlterarValor: (id: string, valor: number) => void;
   onAlterarParcelas: (id: string, parcelas: number) => void;
   onAlterarAdquirente: (id: string, adquirenteId: string) => void;
+  /** Item 4 — bandeira de uma linha de cartão. */
+  onAlterarBandeira?: (id: string, bandeira: PdvBandeira | undefined) => void;
+  /** Item 4 — prévia oficial por id de linha (só linhas de cartão completas). */
+  previas?: Readonly<Record<string, PdvEstadoPrevia | undefined>>;
+  /** Item 4 — total com acréscimo confirmado pela vendedora, por id de linha. */
+  confirmacoes?: Readonly<Record<string, number | undefined>>;
+  onConfirmarAcrescimo?: (id: string, valorCobrado: number | undefined) => void;
+  onRecalcularPrevias?: () => void;
   onRemover: (id: string) => void;
   onVoltar: () => void;
   onConferir: () => void;
@@ -410,9 +631,24 @@ export function PagamentoPanel({
                       cartao={cartao}
                       adquirentes={adquirentes.dados.filter((a) => suportaModalidade(a, cartao))}
                       estadoAdquirentes={adquirentes.estado}
+                      previa={previas[p.id]}
+                      confirmado={confirmacoes[p.id]}
                       onRecarregar={onRecarregarOpcoes}
+                      onRecalcularPrevias={onRecalcularPrevias}
                       onAlterarAdquirente={onAlterarAdquirente}
                       onAlterarParcelas={onAlterarParcelas}
+                      onAlterarBandeira={onAlterarBandeira}
+                      onConfirmarAcrescimo={onConfirmarAcrescimo}
+                    />
+                  )}
+
+                  {p.forma === "PIX" && (
+                    <ResumoPix
+                      pagamento={p}
+                      adquirentes={adquirentesParaPix(adquirentes.dados)}
+                      estadoAdquirentes={adquirentes.estado}
+                      onRecarregar={onRecarregarOpcoes}
+                      onAlterarAdquirente={onAlterarAdquirente}
                     />
                   )}
 

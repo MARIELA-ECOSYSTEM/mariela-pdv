@@ -14,8 +14,23 @@ import { usePdvAuth } from "@/features/auth/pdv-auth-context";
 import { useCarrinho } from "@/features/carrinho/useCarrinho";
 import { useAtalhos } from "@/features/atalhos/useAtalhos";
 import { useOpcoesPagamento } from "@/features/pagamento/useOpcoesPagamento";
+import { usePreviasPagamento } from "@/features/pagamento/usePreviasPagamento";
+import { observacaoParaEnvio } from "@/lib/observacao-venda";
 import { cartaoDaForma, montarPagamentosParaEnvio, validarPagamentos } from "@/lib/pagamento";
-import { ajustarParcelas, encontrarAdquirente, suportaModalidade } from "@/lib/adquirente";
+import {
+  ajustarBandeira,
+  ajustarParcelas,
+  adquirentesParaPix,
+  encontrarAdquirente,
+  suportaModalidade,
+} from "@/lib/adquirente";
+import {
+  CODIGO_ACRESCIMO_NAO_CONFIRMADO,
+  cobrancasConfirmadas,
+  pedidosDaVenda,
+  previasPorLinha,
+  problemaDasPrevias,
+} from "@/lib/previa-pagamento";
 import { arredondarCentavos } from "@/lib/desconto";
 import {
   calcularTotaisPagamento,
@@ -37,6 +52,7 @@ import { consultarEstadoCaixa } from "@/features/caixa/estado-caixa";
 import { destinoDoFocoAoFecharProduto } from "@/features/produto/foco-produto";
 
 import type { RequestState } from "@/types/api";
+import type { PdvBandeira } from "@/types/adquirente";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvCliente } from "@/types/cliente";
 import type { PdvCaixaEstado } from "@/types/caixa";
@@ -237,17 +253,63 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
   // Pagamento incompleto (cartão sem maquininha, falta receber, Fiado sem
   // cliente, cartão ambíguo) impede conferir a venda.
   const temCliente = !!cliente;
-  const problemaPagamento = useMemo(
-    () => validarPagamentos(pagamentos, total, adquirentes, temCliente),
-    [pagamentos, total, adquirentes, temCliente],
+
+  // ---- Item 4: prévia oficial dos cartões e confirmação do acréscimo ----
+  // O Backend calcula (mesma função da confirmação); o PDV só mostra e guarda o
+  // total que a vendedora confirmou com a cliente (por linha).
+  const pedidosPrevia = useMemo(() => pedidosDaVenda(pagamentos, total), [pagamentos, total]);
+  const previasPagamento = usePreviasPagamento(pedidosPrevia, pdvDataSource.pagamentos);
+  const previas = useMemo(
+    () => previasPorLinha(pedidosPrevia, previasPagamento.estados),
+    [pedidosPrevia, previasPagamento.estados],
   );
+  const [confirmacoes, setConfirmacoes] = useState<Record<string, number>>({});
+  // Item 4 — observação da venda, editável até a confirmação (na conferência).
+  const [observacao, setObservacao] = useState("");
+  function confirmarAcrescimo(id: string, valorCobrado: number | undefined) {
+    setConfirmacoes((atuais) => {
+      const { [id]: _anterior, ...demais } = atuais;
+      return valorCobrado === undefined ? demais : { ...demais, [id]: valorCobrado };
+    });
+  }
+
+  const problemaPagamento = useMemo(
+    () =>
+      validarPagamentos(pagamentos, total, adquirentes, temCliente) ??
+      problemaDasPrevias(pagamentos, previas, confirmacoes),
+    [pagamentos, total, adquirentes, temCliente, previas, confirmacoes],
+  );
+
+  // Item 4 — PIX com uma única adquirente: já vem escolhida (também quando a lista chega depois da linha), a menos que a
+  // vendedora tenha escolhido "Sem adquirente (isento)". A adquirente do PIX nunca é obrigatória.
+  const unicaAdquirentePix = useMemo(() => {
+    const pix = adquirentesParaPix(adquirentes);
+    return pix.length === 1 ? pix[0]!.id : undefined;
+  }, [adquirentes]);
+  useEffect(() => {
+    if (!unicaAdquirentePix) return;
+    setPagamentos((atuais) =>
+      atuais.some((p) => p.forma === "PIX" && !p.adquirenteId && !p.pixSemAdquirente)
+        ? atuais.map((p) =>
+            p.forma === "PIX" && !p.adquirenteId && !p.pixSemAdquirente
+              ? { ...p, adquirenteId: unicaAdquirentePix }
+              : p,
+          )
+        : atuais,
+    );
+  }, [unicaAdquirentePix, pagamentos]);
 
   function adicionarPagamento(forma: CodigoFormaPagamento) {
     // FIADO é uma linha só: a segunda nunca entra (o botão também fica desabilitado).
     if (forma === "FIADO" && pagamentos.some((p) => p.forma === "FIADO")) return;
     // Cartão com uma única maquininha válida: já vem escolhida (menos um passo).
+    // Item 4 — o mesmo para o PIX com uma única adquirente.
     const cartao = cartaoDaForma(forma);
-    const validas = cartao ? adquirentes.filter((a) => suportaModalidade(a, cartao)) : [];
+    const validas = cartao
+      ? adquirentes.filter((a) => suportaModalidade(a, cartao))
+      : forma === "PIX"
+        ? adquirentesParaPix(adquirentes)
+        : [];
     const unica = validas.length === 1 ? validas[0] : undefined;
     // Crédito: a menor parcela autorizada na maquininha; débito, FIADO e demais: 1.
     const parcelas = cartao === "credito" ? (ajustarParcelas(unica, 1) ?? 1) : 1;
@@ -263,17 +325,53 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
     ]);
   }
 
-  /** Troca de adquirente (só cartões): no crédito, reajusta as parcelas às autorizadas. */
+  /**
+   * Troca de adquirente (cartões e PIX): no crédito, reajusta as parcelas às autorizadas; nos cartões, a bandeira é
+   * mantida só se ainda aceita na nova combinação.
+   */
   function alterarAdquirente(id: string, adquirenteId: string) {
     const adquirente = encontrarAdquirente(adquirentes, adquirenteId);
     setPagamentos((atuais) =>
       atuais.map((p) => {
         if (p.id !== id) return p;
+        const cartao = cartaoDaForma(p.forma);
         const parcelas =
           p.forma === "CARTAO_DE_CREDITO" ? (ajustarParcelas(adquirente, p.parcelas) ?? 1) : 1;
-        return { ...p, adquirenteId: adquirenteId || undefined, parcelas };
+        const bandeira = cartao
+          ? ajustarBandeira(adquirente, cartao, parcelas, p.bandeira)
+          : undefined;
+        // PIX: "Sem adquirente (isento)" é uma escolha explícita (nada é preenchido sozinho depois).
+        const pixSemAdquirente = p.forma === "PIX" ? !adquirenteId : undefined;
+        return {
+          ...p,
+          adquirenteId: adquirenteId || undefined,
+          parcelas,
+          bandeira,
+          pixSemAdquirente,
+        };
       }),
     );
+  }
+
+  /** Parcelas (crédito ou FIADO); no crédito, a bandeira só continua se aceita no novo parcelamento. */
+  function alterarParcelas(id: string, parcelas: number) {
+    setPagamentos((atuais) =>
+      atuais.map((p) => {
+        if (p.id !== id) return p;
+        if (p.forma !== "CARTAO_DE_CREDITO") return { ...p, parcelas };
+        const adquirente = encontrarAdquirente(adquirentes, p.adquirenteId);
+        return {
+          ...p,
+          parcelas,
+          bandeira: ajustarBandeira(adquirente, "credito", parcelas, p.bandeira),
+        };
+      }),
+    );
+  }
+
+  /** Item 4 — bandeira de uma linha de cartão. */
+  function alterarBandeira(id: string, bandeira: PdvBandeira | undefined) {
+    setPagamentos((atuais) => atuais.map((p) => (p.id === id ? { ...p, bandeira } : p)));
   }
 
   // ---- Etapa do fluxo (apenas UX; nada de estado da venda é perdido) ----
@@ -296,6 +394,16 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
   }
   const controleVenda = controleRef.current;
 
+  // Item 4 — a venda voltou com 409 ACRESCIMO_NAO_CONFIRMADO (a configuração mudou entre a prévia e a confirmação):
+  // nada foi gravado; a prévia é recalculada e a vendedora confirma o novo total com a cliente.
+  const invalidarPrevias = previasPagamento.invalidar;
+  useEffect(() => {
+    if (tentativa?.estado === "erro" && tentativa.codigoErro === CODIGO_ACRESCIMO_NAO_CONFIRMADO) {
+      invalidarPrevias();
+      setConfirmacoes({});
+    }
+  }, [tentativa, invalidarPrevias]);
+
   // Venda concluída: relê do backend SÓ os produtos vendidos (GET
   // /pdv/produtos/:id) para o estoque do catálogo não ficar velho. Uma vez por
   // venda; sem recarregar o catálogo inteiro.
@@ -317,13 +425,21 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
     // Preço, estoque e total são autoridade do backend; troco não é enviado
     // (dinheiro vai pelo valor aplicado). As linhas somam o total: o saldo é a
     // linha FIADO com as suas parcelas (ver montarPagamentosParaEnvio).
-    const pagamentosParaEnvio = montarPagamentosParaEnvio(pagamentos, total);
+    // Item 4 — no crédito com acréscimo vai o total da prévia que a vendedora confirmou (o Backend recalcula e confere).
+    const pagamentosParaEnvio = montarPagamentosParaEnvio(
+      pagamentos,
+      total,
+      cobrancasConfirmadas(previas, confirmacoes),
+    );
     // Descontos sempre dentro da base atual: envia exatamente o que a tela mostra.
     const descontos = limitarDescontosDaVenda(carrinho.itens, descontoVenda);
 
+    const observacaoEnviada = observacaoParaEnvio(observacao);
     return {
       ...(cliente ? { clienteId: cliente.id } : {}),
       descontoVenda: descontos.descontoVenda,
+      // Item 4 — observação da venda (opcional, texto livre; nunca usada em cálculo).
+      ...(observacaoEnviada ? { observacao: observacaoEnviada } : {}),
       itens: descontos.itens.map((item) => ({
         produtoId: item.produtoId,
         varianteId: item.varianteId,
@@ -426,6 +542,8 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
     carrinho.limpar();
     setCliente(null);
     setPagamentos([]);
+    setConfirmacoes({});
+    setObservacao("");
     setDescontoVenda(DESCONTO_ZERO);
     setConferenciaAberta(false);
     setEtapa("carrinho");
@@ -540,10 +658,13 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
               onAlterarValor={(id, valor) =>
                 setPagamentos((atuais) => atuais.map((p) => (p.id === id ? { ...p, valor } : p)))
               }
-              onAlterarParcelas={(id, parcelas) =>
-                setPagamentos((atuais) => atuais.map((p) => (p.id === id ? { ...p, parcelas } : p)))
-              }
+              onAlterarParcelas={alterarParcelas}
               onAlterarAdquirente={alterarAdquirente}
+              onAlterarBandeira={alterarBandeira}
+              previas={previas}
+              confirmacoes={confirmacoes}
+              onConfirmarAcrescimo={confirmarAcrescimo}
+              onRecalcularPrevias={previasPagamento.invalidar}
               onRemover={(id) => setPagamentos((atuais) => atuais.filter((p) => p.id !== id))}
               onVoltar={() => setEtapa("carrinho")}
               onConferir={abrirConferencia}
@@ -591,6 +712,9 @@ function PdvOperacao({ vendedorNome, onSair }: { vendedorNome: string; onSair: (
         pagamentos={pagamentos}
         pagamentoTotais={pagamentoTotais}
         adquirentes={adquirentes}
+        previas={previas}
+        observacao={observacao}
+        onAlterarObservacao={setObservacao}
         enviando={tentativa?.estado === "processando"}
         pendencia={tentativa?.pendencia}
         onVoltar={() => setConferenciaAberta(false)}

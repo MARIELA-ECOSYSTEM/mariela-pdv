@@ -24,7 +24,9 @@ import { digitosDoTelefone, validarCadastroCliente } from "@/lib/cliente-cadastr
 import type { PdvDesconto } from "@/types/desconto";
 import type { PdvProduto } from "@/types/produto";
 import type { PdvFormaPagamento } from "@/types/pagamento";
+import type { PdvPreviaPagamento, PdvPreviaPedido } from "@/types/previa";
 import type { PdvVendaCriada, PdvVendaPayload } from "@/types/venda";
+import { bandeirasDisponiveis } from "@/lib/adquirente";
 import { ehCodigoFormaPagamento, LIMITE_PARCELAS_FIADO } from "@/lib/pagamento";
 
 function espera<T>(valor: T, ms: number): Promise<T> {
@@ -120,9 +122,15 @@ export function problemaPagamentosMock(
   for (const linha of payload.pagamentos) {
     const cartao = linha.forma === "CARTAO_DE_DEBITO" || linha.forma === "CARTAO_DE_CREDITO";
     if (linha.forma === "FIADO") continue;
-    if (!cartao && linha.adquirenteId)
+    // Item 4 — o PIX pode identificar a adquirente que recebeu; dinheiro nunca.
+    if (!cartao && linha.forma !== "PIX" && linha.adquirenteId)
       return "Adquirente não deve ser informado para este pagamento.";
+    if (!cartao && linha.bandeira) return "Bandeira só pode ser informada em pagamento no cartão.";
     if (cartao && !linha.adquirenteId) return "Adquirente é obrigatório para pagamento no cartão.";
+    if (linha.forma === "CARTAO_DE_CREDITO" && (linha.parcelas ?? 1) > 3) {
+      // O mock não calcula acréscimo (Item 4): o crédito acima de 3x só existe contra o Backend real.
+      return `Crédito em ${linha.parcelas}x não está configurado para esta adquirente.`;
+    }
     if (linha.forma === "CARTAO_DE_CREDITO" && !linha.parcelas) {
       return "Parcelamento no crédito deve ser informado.";
     }
@@ -174,6 +182,8 @@ export function montarVendaMock(payload: PdvVendaPayload, idempotencyKey: string
     valorPago,
     valorPendente,
     formaPagamento: recebidos[0]?.forma ?? (fiado ? "FIADO" : "A definir"),
+    // Item 4 — observação da venda como o backend grava (sem espaços nas pontas).
+    observacao: payload.observacao?.trim() ?? "",
     pagamentos: recebidos.map((p) => ({
       forma: p.forma,
       valor: p.valor,
@@ -327,6 +337,41 @@ export const mockDataSource: PdvDataSource = {
     },
     listarAdquirentes() {
       return espera(MOCK_ADQUIRENTES, 300);
+    },
+    /**
+     * Item 4 — prévia FICTÍCIA: as maquininhas do mock só têm crédito até 3x (a loja absorve a tarifa), então o
+     * total é sempre o valor da compra. Nenhum acréscimo é calculado aqui; combinações fora do mock são recusadas
+     * com a mesma mensagem do Backend.
+     */
+    async previa(pedido: PdvPreviaPedido): Promise<PdvPreviaPagamento> {
+      await espera(null, 250);
+      const adquirente = MOCK_ADQUIRENTES.find((a) => a.id === pedido.adquirenteId);
+      const cartao = pedido.forma === "CARTAO_DE_DEBITO" ? "debito" : "credito";
+      const configurada =
+        !!adquirente &&
+        !!pedido.bandeira &&
+        bandeirasDisponiveis(adquirente, cartao, pedido.parcelas).includes(pedido.bandeira);
+      if (pedido.forma !== "PIX" && !configurada) {
+        throw new PdvHttpError(
+          cartao === "debito"
+            ? "Pagamento no débito não está configurado para esta adquirente."
+            : `Crédito em ${pedido.parcelas}x não está configurado para esta adquirente.`,
+          400,
+          "VALIDATION_ERROR",
+        );
+      }
+      return {
+        forma: pedido.forma,
+        adquirenteId: pedido.adquirenteId ?? null,
+        bandeira: pedido.bandeira ?? null,
+        parcelas: pedido.parcelas ?? 1,
+        valorOriginal: pedido.valor,
+        acrescimo: 0,
+        valorCobrado: pedido.valor,
+        repasseAoCliente: false,
+        responsavel: pedido.adquirenteId ? "LOJA" : null,
+        origemConfiguracao: pedido.forma === "PIX" ? "PIX" : "PADRAO",
+      };
     },
   },
 

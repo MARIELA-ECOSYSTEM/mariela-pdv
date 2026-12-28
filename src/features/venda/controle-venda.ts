@@ -33,6 +33,10 @@
  *     mostrando o que foi gravado (defesa também contra um backend antigo).
  */
 import { copiarClienteParaComprovante, copiarVendaConfirmada } from "@/lib/comprovante";
+import {
+  CODIGO_ACRESCIMO_NAO_CONFIRMADO,
+  MENSAGEM_ACRESCIMO_ALTERADO,
+} from "@/lib/previa-pagamento";
 import { PdvHttpError } from "@/services/api/client";
 import type { PdvItemCarrinho } from "@/types/carrinho";
 import type { PdvCliente } from "@/types/cliente";
@@ -82,6 +86,7 @@ export function classificarFalhaVenda(error: unknown): {
   tipo: FalhaVenda;
   mensagem: string;
   vendaRegistrada?: PdvVendaRegistradaResumo | undefined;
+  codigo?: string | undefined;
 } {
   if (!(error instanceof PdvHttpError)) {
     return {
@@ -105,6 +110,11 @@ export function classificarFalhaVenda(error: unknown): {
       mensagem: MENSAGEM_CONFLITO,
       vendaRegistrada: lerVendaRegistrada(error.detalhes),
     };
+  }
+  // Item 4 — o total com acréscimo confirmado não é mais o calculado pelo Backend: recusa DEFINITIVA (o Backend
+  // confere a idempotência ANTES dos pagamentos, então nada foi gravado com esta tentativa). A tela recalcula a prévia.
+  if (status === 409 && error.code === CODIGO_ACRESCIMO_NAO_CONFIRMADO) {
+    return { tipo: "erro", mensagem: MENSAGEM_ACRESCIMO_ALTERADO, codigo: error.code };
   }
   if (status === undefined || status >= 500 || status === 409) {
     return { tipo: "desconhecida", mensagem: MENSAGEM_RESULTADO_DESCONHECIDO };
@@ -252,6 +262,7 @@ export function criarControleVenda(deps: {
         ...atual,
         estado: confere ? "concluida" : "registrada_divergente",
         mensagemErro: confere ? undefined : MENSAGEM_DIVERGENTE,
+        codigoErro: undefined,
         pendencia: undefined,
         vendaRegistrada: undefined,
         vendaId: venda.id,
@@ -267,6 +278,7 @@ export function criarControleVenda(deps: {
         ...atual,
         estado: falha.tipo,
         mensagemErro: falha.mensagem,
+        codigoErro: falha.codigo,
         vendaRegistrada: falha.tipo === "conflito" ? falha.vendaRegistrada : atual.vendaRegistrada,
         // Uma recusa (`erro`) depois de um resultado desconhecido NÃO resolve a
         // dúvida (ex.: "estoque insuficiente" porque a 1ª venda já baixou o
@@ -280,7 +292,7 @@ export function criarControleVenda(deps: {
   function reenviarOriginal(): Promise<void> | null {
     if (!atual?.payloadOriginal) return null;
     const { idempotencyKey, payloadOriginal } = atual;
-    definir({ ...atual, estado: "processando", mensagemErro: undefined });
+    definir({ ...atual, estado: "processando", mensagemErro: undefined, codigoErro: undefined });
     return executar(payloadOriginal, idempotencyKey);
   }
 
@@ -328,7 +340,7 @@ export function criarControleVenda(deps: {
 
     voltarAoCarrinho() {
       if (!atual || atual.estado === "processando" || registrada(atual)) return;
-      definir({ ...atual, estado: "rascunho", mensagemErro: undefined });
+      definir({ ...atual, estado: "rascunho", mensagemErro: undefined, codigoErro: undefined });
     },
 
     registrarComoNovaVenda() {

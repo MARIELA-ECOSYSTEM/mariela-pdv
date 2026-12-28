@@ -1,3 +1,4 @@
+import type { PdvBandeira } from "./adquirente";
 import type { PdvItemCarrinho } from "./carrinho";
 import type { PdvDesconto } from "./desconto";
 import type { CodigoFormaPagamento } from "./pagamento";
@@ -6,9 +7,11 @@ import type { CodigoFormaPagamento } from "./pagamento";
  * Linha de pagamento da tela (Fase 5.2). `forma` é um dos cinco códigos
  * fechados (`types/pagamento.ts`) — nunca texto livre.
  *  - DINHEIRO: `valor` é o RECEBIDO da cliente (o troco sai dele);
- *  - CARTAO_DE_DEBITO/CREDITO: `adquirenteId` e, no crédito, `parcelas`;
+ *  - PIX: `adquirenteId` da adquirente que recebeu (Item 4), quando houver adquirente ativa;
+ *  - CARTAO_DE_DEBITO/CREDITO: `adquirenteId`, `bandeira` e, no crédito, `parcelas`;
  *  - FIADO: `valor` é o saldo a receber e `parcelas` (1 a 12) o seu parcelamento.
- * A tarifa é aplicada pelo Backend; o PDV não a calcula.
+ * `valor` é sempre o valor da compra (já com descontos). A tarifa e o acréscimo do crédito acima de 3x são
+ * calculados pelo Backend (prévia e confirmação); o PDV não os calcula.
  */
 export interface PdvPagamentoLinha {
   /** Identificador local da linha (apenas UI). Não é enviado ao backend. */
@@ -17,8 +20,15 @@ export interface PdvPagamentoLinha {
   valor: number;
   /** Crédito: parcelas da adquirente. FIADO: 1 a 12. Demais: 1. */
   parcelas?: number | undefined;
-  /** Maquininha (só cartões) — da lista de GET /pdv/pagamentos/adquirentes. */
+  /** Maquininha (cartões e PIX) — da lista de GET /pdv/pagamentos/adquirentes. */
   adquirenteId?: string | undefined;
+  /** Item 4 — bandeira do cartão (só cartões). */
+  bandeira?: PdvBandeira | undefined;
+  /**
+   * Item 4 — PIX: a vendedora escolheu explicitamente "Sem adquirente (isento)" (só tela; nunca vai ao backend). Impede
+   * que a única adquirente disponível seja preenchida sozinha de novo.
+   */
+  pixSemAdquirente?: boolean | undefined;
 }
 
 /**
@@ -101,9 +111,18 @@ export interface PdvVendaPayload {
     valor: number;
     /** Crédito: parcelas da adquirente. FIADO: 1 a 12. Débito: 1. */
     parcelas?: number | undefined;
-    /** Só nos cartões — o `adquirenteId` real (GET /pdv/pagamentos/adquirentes). */
+    /** Cartões (obrigatório) e PIX (opcional) — o `adquirenteId` real (GET /pdv/pagamentos/adquirentes). */
     adquirenteId?: string | undefined;
+    /** Item 4 — só nos cartões. */
+    bandeira?: PdvBandeira | undefined;
+    /** Item 4 — crédito acima de 3x: o total com acréscimo da prévia, confirmado com a cliente. */
+    valorCobradoConfirmado?: number | undefined;
   }>;
+  /**
+   * Item 4 — "Observação da venda": texto livre e opcional da vendedora (ex.: "PIX recebido em conta CNPJ Nubank").
+   * Sem espaços nas pontas e omitida quando vazia; até `LIMITE_OBSERVACAO_VENDA` caracteres. Nunca usada em cálculo.
+   */
+  observacao?: string | undefined;
 }
 
 /** G.2 — item como REGISTRADO pelo backend (cópia gravada na venda; nunca o carrinho local). */
@@ -132,6 +151,22 @@ export interface PdvVendaPagamentoRegistrado {
   parcelas?: number | undefined;
   adquirenteId?: string | null | undefined;
   dataPagamento?: string | undefined;
+  /**
+   * Item 4 — o que a rota do PDV devolve do snapshot da tarifa (Backend `CAMPOS_DA_TARIFA_PARA_PDV`): valores da
+   * cobrança à cliente, nunca a configuração interna. `null`/ausente = sem tarifa (dinheiro, ou registro antigo).
+   */
+  tarifaAplicada?: PdvTarifaRegistrada | null | undefined;
+}
+
+/** Item 4 — snapshot da tarifa como a rota do PDV o devolve (só a cobrança à cliente). */
+export interface PdvTarifaRegistrada {
+  modalidade?: string | undefined;
+  bandeira?: PdvBandeira | null | undefined;
+  parcelas?: number | undefined;
+  valorOriginal?: number | null | undefined;
+  acrescimo?: number | null | undefined;
+  valorCobrado?: number | null | undefined;
+  responsavel?: "LOJA" | "CLIENTE" | null | undefined;
 }
 
 /** G.2 — parcela do saldo pendente (Fiado), como registrada. Datas em ISO 8601. */
@@ -174,6 +209,8 @@ export interface PdvVendaCriada {
   // Fase 8.3 (F-12) — sem `totalParcelas`: as parcelas do saldo são as próprias `parcelas` registradas.
   pagamentos?: PdvVendaPagamentoRegistrado[] | undefined;
   parcelas?: PdvVendaParcelaRegistrada[] | undefined;
+  /** Item 4 — observação da venda como gravada. */
+  observacao?: string | undefined;
 }
 
 /**
@@ -200,6 +237,8 @@ export interface PdvVendaTentativa {
   /** Correção D1 — a venda já gravada sob a chave, quando o backend a informa no 409. */
   vendaRegistrada?: PdvVendaRegistradaResumo | undefined;
   mensagemErro?: string | undefined;
+  /** Item 4 — código da recusa do backend, quando a tela precisa reagir (ex.: `ACRESCIMO_NAO_CONFIRMADO`). */
+  codigoErro?: string | undefined;
   itens?: PdvItemCarrinho[] | undefined;
   /** Total calculado no cliente apenas para exibição. */
   total?: number | undefined;
